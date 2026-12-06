@@ -5,9 +5,11 @@ import type { Vr4300Machine, Vr4300Program } from '../../../runtime/vr4300.js';
 import type { RspMachine, RspProgram } from '../../../runtime/rsp.js';
 import { clearN64Trace } from '../checkpoint.js';
 import { describeTick, n64DeskRead, n64DeskState } from './desk.js';
+import type { N64RouteEvent } from '../input.js';
 import type {
   N64DeskRequest,
   N64ExecutionTier,
+  N64FrameTiming,
   N64RdpReply,
   N64RdpRequest,
   N64WorkerRequest,
@@ -38,6 +40,12 @@ let assets:
   | undefined;
 let previousFrame = 0,
   fps = 0;
+// Measurement (issue #11): timing events since the last update, and the route
+// to replay from the launch checkpoint (applied again on reset).
+let measuring = false,
+  route: N64RouteEvent[] | undefined;
+let timing: N64FrameTiming = { produced: [], drawn: [], busy: 0 };
+const stamp = () => performance.timeOrigin + performance.now();
 // ROM Desk: the active tier, and whether Desk holds the machine.
 let tier: N64ExecutionTier = 'reference',
   desk = false,
@@ -81,6 +89,9 @@ function reset(): void {
     assets.idleAddresses,
     assets.local,
   );
+  if (route) {
+    player.controls.setRoute(route);
+  }
   generation++;
   inFlight = 0;
   tier = 'reference';
@@ -214,6 +225,9 @@ function startRdp(): Worker {
 }
 function frameDrawn(): void {
   const now = performance.now();
+  if (measuring) {
+    timing.drawn.push(performance.timeOrigin + now);
+  }
   if (previousFrame) {
     fps = 1000 / (now - previousFrame);
   }
@@ -236,7 +250,11 @@ function update(pixels?: Uint8Array): void {
       player.system.executionStats.rspRunInstructions,
     highLevelTasks: player.system.executionStats.highLevelTasks,
     ...(player.gap ? { gap: player.gap } : {}),
+    ...(measuring ? { timing } : {}),
   });
+  if (measuring) {
+    timing = { produced: [], drawn: [], busy: 0 };
+  }
 }
 // Real-time pacing: the functional machine clock is 93.75 MHz (one CPU
 // instruction per tick, as in video.ts and audio.ts). Once the host can run
@@ -293,7 +311,14 @@ function pump(): void {
     return;
   }
   try {
+    const began = measuring ? performance.now() : 0;
     const result = player.advance();
+    if (measuring) {
+      timing.busy += performance.now() - began;
+      if (result.frame) {
+        timing.produced.push({ at: stamp(), ticks: player.system.ticks });
+      }
+    }
     let pixels: Uint8Array | undefined;
     if (result.frame && !streaming) {
       pixels = player.pixels();
@@ -320,6 +345,12 @@ port.onmessage = (event) => {
       reset();
     } else if (message.type === 'input') {
       player?.controls.update(message.input);
+    } else if (message.type === 'measure') {
+      measuring = true;
+      route = message.route;
+      if (route) {
+        player?.controls.setRoute(route);
+      }
     } else if (message.type === 'audio') {
       player?.enableAudio(message.sampleRate);
     } else if (message.type === 'pause') {

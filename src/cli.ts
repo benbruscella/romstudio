@@ -24,6 +24,7 @@ import { bundleMedia, importMedia } from './cli/media-bundle.js';
 import { deploySetup } from './cli/deploy-setup.js';
 import { identifyPaths, describeIdentification } from './cli/identify.js';
 import { bootSm64Graphics } from './games/n64/sm64/recovery/graphics.js';
+import { measurePlay, describeMeasurement } from './cli/measure.js';
 
 const usage = `ROM Studio ${VERSION} — understand old games, build for the web
 
@@ -39,6 +40,9 @@ Build and play:
   roms build-game <system/game>        Package one game with the current code
   roms verify-game <system/game>       Rerun recovery and original/static verification
   roms preview [--port 4170]            Serve the existing static site
+  roms measure <system/game> [--seconds 20] [--warmup 5] [--query present=immediate]
+      Play the built site in Chrome and record frame pacing and audio underruns.
+      Also --route <json>, --polls <n>, --period <ms> (default 40, PAL 25 Hz), --headed, --screenshot <png>, --out <json>.
 
 CI media inputs:
   roms media bundle [--out <file>]      Prepare the pinned inputs for CI
@@ -73,7 +77,7 @@ function argumentsFor(args: string[]): { files: string[]; flags: Record<string, 
     flags: Record<string, string> = {};
   for (let n = 0; n < args.length; n++) {
     const arg = args[n]!;
-    if (arg === '--json' || arg === '--deploy' || arg === '--quiet') {
+    if (arg === '--json' || arg === '--deploy' || arg === '--quiet' || arg === '--headed') {
       if (flags[arg.slice(2)]) {
         throw new Diagnostic('CLI_OPTION', `Duplicate ${arg}.`);
       }
@@ -95,6 +99,13 @@ function argumentsFor(args: string[]): { files: string[]; flags: Record<string, 
           '--system',
           '--domain',
           '--until',
+          '--seconds',
+          '--warmup',
+          '--period',
+          '--route',
+          '--query',
+          '--polls',
+          '--screenshot',
         ].includes(arg)
       ) {
         throw new Diagnostic('CLI_OPTION', `Unknown option ${arg}.`);
@@ -255,6 +266,45 @@ async function main(): Promise<void> {
     };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
+    return;
+  }
+  if (command === 'measure') {
+    if (files.length !== 1) {
+      throw new Diagnostic('CLI_INPUT', 'Use roms measure <system/game>, for example n64/sm64.');
+    }
+    const game = resolveTitleId(files[0]!, flags.system);
+    const number = (name: string, fallback: number) => {
+      const value = flags[name] === undefined ? fallback : Number(flags[name]);
+      if (!Number.isFinite(value) || value < 0) {
+        throw new Diagnostic('CLI_OPTION', `--${name} needs a non-negative number.`);
+      }
+      return value;
+    };
+    const route = flags.route
+      ? (JSON.parse((await readBounded(flags.route, 1 << 20)).toString('utf8')) as unknown[])
+      : undefined;
+    const result = await measurePlay({
+      site: siteDirectory,
+      game,
+      seconds: number('seconds', 20),
+      warmup: number('warmup', 5),
+      // The SM64 package is the European release: 50 Hz video, 25 game frames a second.
+      period: number('period', 40),
+      ...(route ? { route } : {}),
+      ...(flags.query ? { query: flags.query } : {}),
+      ...(flags.headed ? { headed: true } : {}),
+      ...(flags.polls ? { untilPolls: number('polls', 0) } : {}),
+      ...(flags.screenshot ? { screenshot: resolve(flags.screenshot) } : {}),
+      onProgress: (message) => console.error(message),
+    });
+    const stamp = result.measuredAt.replace(/[:.]/g, '-');
+    const output = resolve(
+      flags.out ?? join(workDirectory, 'measure', game.replace('/', '-'), `${stamp}.json`),
+    );
+    await mkdir(resolve(output, '..'), { recursive: true });
+    await writeFile(output, JSON.stringify(result, null, 2) + '\n');
+    console.log(describeMeasurement(result));
+    console.log(`Saved ${output}`);
     return;
   }
   const selected = resolveTitleId(flags.title ?? 'c64/lemmings', flags.system);

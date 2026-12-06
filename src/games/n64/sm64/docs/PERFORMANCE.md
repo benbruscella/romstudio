@@ -184,6 +184,24 @@ That is about **1.40× throughput** on this workload. The implementation itself 
 
 Completing audio tasks immediately moves interrupts relative to the CPU, and SM64 sizes each audio buffer from the AI's remaining length, so the PCM stream diverges from the reference tier's within a few audio frames. Fast3D and compiled blocks already cause the same divergence without this change, at stereo frame 105,244 of the same route. With completion held to the original's recorded ticks, the implementation reproduces the reference run exactly: all 972,653 stereo frames, and RDRAM at all 759 frame boundaries.
 
+## Measuring play in Chrome (6 December, issue #11)
+
+Averages hide stutter, so play is now measured as frame-time percentiles. `roms measure n64/sm64` serves the built site, opens it in Chrome over the DevTools protocol with `?measure`, and records three timestamp streams: frames the machine worker finished (_produced_), frames the RDP worker drew (_drawn_) and frames the page put on screen (_presented_). It also records guest speed (ticks against the 93.75 MHz clock), machine-worker busy time and audio underruns (a buffer scheduled after its start time) and overruns (more than 250 ms queued). Results go to `dist/work/measure/<system>-<game>/<time>.json`. `--route <json>` replays controller input keyed by SI poll ([`N64Controls.setRoute`](../../../../systems/n64/input.ts)), so every run gives the game the same input at the same guest frames. The page ignores the keyboard while a route plays.
+
+The page now presents the newest drawn frame on `requestAnimationFrame` rather than when it arrives; `?present=immediate` keeps the old behaviour for comparison. The European package runs at 25 game frames a second (PAL 50 Hz video), so the period is 40 ms.
+
+Baseline, title screen with the Mario head, 20 s after a 5 s warm-up. Headless Chrome 158 on an M3 Pro (not yet the owner's machine). Each row is one run, frame intervals in milliseconds:
+
+| Presentation          | Stream    | fps   | p50  | p95  | p99  | max   | Frames per second, worst–best | Underruns |
+| --------------------- | --------- | ----- | ---- | ---- | ---- | ----- | ----------------------------- | --------- |
+| Immediate (first)     | produced  | 24.29 | 39.9 | 43.5 | 91.5 | 445.4 | 11–28                         | 6         |
+| Immediate             | produced  | 25    | 40   | 42.3 | 43.6 | 50.3  | 25–26                         | 0         |
+| Immediate             | presented | 25    | 39.9 | 49.1 | 54.4 | 57.7  | 25–26                         | 0         |
+| requestAnimationFrame | produced  | 25    | 39.9 | 42.5 | 44.6 | 50.8  | 25–26                         | 0         |
+| requestAnimationFrame | presented | 25    | 33.4 | 50.1 | 50.7 | 66.8  | 24–26                         | 0         |
+
+On this machine the title now holds 25 fps in every whole second, with the machine worker busy 76% of the time; the 15.7–31.8 fps swing recorded on 10 November did not recur in six runs. One run in six had a 445 ms hitch shortly after warm-up, with six audio underruns. Presenting on `requestAnimationFrame` cadences 25 frames into a 60 Hz display as alternating two and three vsyncs (33.3 and 50 ms). That is the expected pulldown, not a hitch, but it puts p99 above one 40 ms period. The done-when in #11 needs this read against the display's refresh, and needs the measurement repeated headed on the owner's machine, along a route past the title.
+
 ## Reference-tier constraints
 
 Retain original instruction boundaries for ROM Desk stepping. An optimized block must be bounded by interrupts, DMA, exceptions and mutable code; paused inspection must agree with ordinary execution. Source maps must continue to explain which original words produced its TypeScript. See the shared [IR direction](../../../../../docs/ARCHITECTURE.md#compiler-direction-explicit-instruction-and-control-flow-ir).

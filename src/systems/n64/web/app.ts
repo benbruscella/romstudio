@@ -124,6 +124,36 @@ function startSound(): void {
       get('sound-note').textContent = 'Press Enable sound to retry audio.';
     });
 }
+// Presentation (issue #11): by default a finished picture waits for the next
+// animation frame, so the canvas changes in step with the display.
+// `?present=immediate` draws on arrival instead, for comparison runs.
+const search = new URLSearchParams(location.search);
+const presentImmediately = search.get('present') === 'immediate';
+let pendingPixels: Uint8Array | undefined;
+// Measurement (`?measure`): timestamps in epoch milliseconds, read by
+// `roms measure` through window.romStudioMeasure.
+const measure = search.has('measure')
+  ? {
+      produced: [] as { at: number; ticks: number }[],
+      drawn: [] as number[],
+      arrived: [] as number[],
+      presented: [] as number[],
+      busy: 0,
+      started: 0,
+      last: { polls: 0, ticks: 0, fullSyncs: 0, highLevelTasks: 0 },
+      gap: undefined as string | undefined,
+    }
+  : undefined;
+const epoch = () => performance.timeOrigin + performance.now();
+if (measure) {
+  (window as unknown as { romStudioMeasure: unknown }).romStudioMeasure = {
+    snapshot: () => ({ ...measure, audio: { ...audio.stats, active: audio.active } }),
+  };
+}
+function present(pixels: Uint8Array): void {
+  draw(pixels);
+  measure?.presented.push(epoch());
+}
 function draw(pixels: Uint8Array): void {
   context!.putImageData(
     new ImageData(Uint8ClampedArray.from(pixels), canvas.width, canvas.height),
@@ -154,7 +184,7 @@ function begin(automatic = false): void {
   pause.disabled = false;
   status.textContent = 'Playing';
   status.dataset.state = 'playing';
-  if (!automatic || audio.active) {
+  if (!automatic || audio.active || measure) {
     startSound();
   }
   post({ type: 'play' });
@@ -308,6 +338,10 @@ function animate(): void {
   if (running) {
     input();
   }
+  if (pendingPixels) {
+    present(pendingPixels);
+    pendingPixels = undefined;
+  }
   requestAnimationFrame(animate);
 }
 
@@ -426,7 +460,27 @@ async function start(): Promise<void> {
       }
     } else {
       if (message.pixels) {
-        draw(message.pixels);
+        measure?.arrived.push(epoch());
+        if (presentImmediately) {
+          present(message.pixels);
+        } else {
+          pendingPixels = message.pixels;
+        }
+      }
+      if (measure && message.timing) {
+        measure.produced.push(...message.timing.produced);
+        measure.drawn.push(...message.timing.drawn);
+        measure.busy += message.timing.busy;
+        measure.started ||= epoch();
+        measure.last = {
+          polls: message.polls,
+          ticks: message.ticks,
+          fullSyncs: message.fullSyncs,
+          highLevelTasks: message.highLevelTasks,
+        };
+        if (message.gap) {
+          measure.gap = message.gap.detail;
+        }
       }
       if (sound && running) {
         audio.queue(message.audio, 2);
@@ -449,6 +503,10 @@ async function start(): Promise<void> {
     new URLSearchParams(location.search).get('tier') === 'reference' ? 'reference' : 'play';
   canvas.dataset.tier = tier;
   post({ type: 'load', base: base.href, tier });
+  if (measure) {
+    const route = (window as unknown as { romStudioRoute?: unknown }).romStudioRoute;
+    post({ type: 'measure', ...(Array.isArray(route) ? { route } : {}) });
+  }
 }
 requestAnimationFrame(animate);
 void start().catch((error) => failure((error as Error).message));

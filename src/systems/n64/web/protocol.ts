@@ -1,4 +1,4 @@
-import type { N64Input } from '../input.js';
+import type { N64Input, N64RouteEvent } from '../input.js';
 import type { N64PlayerGap } from '../player.js';
 import type { N64Display } from '../display.js';
 import type { RdpFrame } from '../rdp-stream.js';
@@ -15,6 +15,8 @@ export type N64WorkerRequest =
   | { type: 'pause' }
   | { type: 'reset' }
   | { type: 'audio'; sampleRate: number }
+  /** Measurement (issue #11): report frame timing, optionally replaying a route. */
+  | { type: 'measure'; route?: N64RouteEvent[] }
   | { type: 'desk'; id: number; request: N64DeskRequest };
 /** ROM Desk (docs/DESK.md): the page's adapter forwards each call here. */
 export type N64DeskRequest =
@@ -39,6 +41,8 @@ export type N64WorkerReply =
       rspSpanInstructions: number;
       highLevelTasks: number;
       gap?: N64PlayerGap;
+      /** While measuring: events since the previous update, as epoch milliseconds. */
+      timing?: N64FrameTiming;
     }
   | { type: 'error'; detail: string }
   | { type: 'desk'; id: number; value?: unknown; error?: string; pixels?: Uint8Array };
@@ -63,4 +67,12 @@ export interface N64WebTitle {
   description: string;
   actions: readonly { code: string; label: string }[];
   help: readonly string[];
+}
+/** Frame timing from the machine worker. `produced`: the guest finished a
+ * frame (VI FullSync). `drawn`: a finished picture became available. `busy`:
+ * milliseconds spent running the machine since the previous report. */
+export interface N64FrameTiming {
+  produced: { at: number; ticks: number }[];
+  drawn: number[];
+  busy: number;
 }

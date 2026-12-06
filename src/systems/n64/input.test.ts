@@ -35,3 +35,33 @@ test('pausing the host releases pending N64 taps without advancing the controlle
   assert.equal(pad.polls, 0);
   assert.deepEqual(pad.sample(), { buttons: 0, stickX: 0, stickY: 0 });
 });
+
+test('a poll-keyed route replays the same controller states regardless of browser input', () => {
+  const pad = new N64Controls();
+  pad.setRoute([
+    { poll: 3, input: { pressed: ['Enter'] } },
+    { poll: 4, input: { pressed: [] } },
+    { poll: 10, input: { pressed: ['Space'], stickX: 30 } },
+  ]);
+  assert.equal(pad.routeActive, true);
+  pad.update({ pressed: ['KeyX', 'ArrowLeft'] });
+  const buttons = [];
+  for (let poll = 1; poll <= 11; poll++) {
+    buttons.push(pad.sample().buttons);
+  }
+  // The tap holds for the same two-poll latch a keyboard tap gets.
+  assert.deepEqual(buttons, [0, 0, 0x1000, 0x1000, 0x1000, 0, 0, 0, 0, 0x8000, 0x8000]);
+  assert.equal(pad.sample().stickX, 30);
+});
+
+test('routes must list input events in poll order', () => {
+  const pad = new N64Controls();
+  assert.throws(() =>
+    pad.setRoute([
+      { poll: 5, input: { pressed: [] } },
+      { poll: 4, input: { pressed: [] } },
+    ]),
+  );
+  assert.throws(() => pad.setRoute([{ poll: 1.5, input: { pressed: [] } }]));
+  assert.equal(pad.routeActive, false);
+});
