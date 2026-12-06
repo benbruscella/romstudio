@@ -330,6 +330,73 @@
     },
     {
       "wait": 25
+    },
+    {
+      "press": "KeyJ",
+      "polls": 2,
+      "after": 24
+    },
+    {
+      "press": "KeyJ",
+      "polls": 2,
+      "after": 24
+    },
+    {
+      "goto": [-3500, 3000],
+      "r": 150,
+      "max": 200,
+      "soft": true
+    },
+    {
+      "press": "KeyL",
+      "polls": 2,
+      "after": 24
+    },
+    {
+      "press": "KeyL",
+      "polls": 2,
+      "after": 24
+    },
+    {
+      "press": "KeyL",
+      "polls": 2,
+      "after": 24
+    },
+    {
+      "goto": [-1500, 1500],
+      "r": 150,
+      "max": 200,
+      "soft": true
+    },
+    {
+      "press": "KeyK",
+      "polls": 2,
+      "after": 24
+    },
+    {
+      "goto": [-3500, 3000],
+      "r": 150,
+      "max": 200,
+      "soft": true
+    },
+    {
+      "press": "KeyK",
+      "polls": 2,
+      "after": 24
+    },
+    {
+      "press": "KeyJ",
+      "polls": 2,
+      "after": 24
+    },
+    {
+      "goto": [-5000, 4800],
+      "r": 150,
+      "max": 200,
+      "soft": true
+    },
+    {
+      "wait": 25
     }
   ]
 }
