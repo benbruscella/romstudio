@@ -37,7 +37,14 @@ test('discovery keeps games with the same name on different systems separate', a
 
 test('registered titles, recipe discovery and pinned media share qualified identities', async () => {
   const sources = await gameSources();
-  assert.deepEqual(sources.map((source) => source.key).sort(), Object.keys(titles).sort());
+  // Local studies have a recipe but no site title until the owner ships them.
+  assert.deepEqual(
+    sources
+      .filter((source) => source.recipe.delivery !== 'local')
+      .map((source) => source.key)
+      .sort(),
+    Object.keys(titles).sort(),
+  );
   for (const [key, title] of Object.entries(titles)) {
     assert.equal(key, gameKey(title.system, title.id));
     assert.equal(resolveTitleId(title.id), key);

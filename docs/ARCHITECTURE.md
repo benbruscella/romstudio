@@ -66,6 +66,38 @@ Browser input is a neutral set of pressed controls. The selected system converts
 
 Node analysis can compile recovered instructions while exploring a trace. Static browser output contains only emitted functions and execution support. Per-route child processes isolate analysis heaps. A failed comparison or error fails the build; a native V8 crash reruns the same deterministic analysis at most twice, still checked in full. Node runs with `--no-concurrent-sparkplug`: V8's concurrent Sparkplug compilation of the very large generated code crashes natively, while the optimizing tiers are stable. This is not a correctness fallback.
 
+## Systems and cartridges
+
+One game cannot show which of its assumptions belong to the machine. Each system therefore needs **at least three cartridges** (or disks). The second and third are where machine code is separated from cartridge facts. The rules:
+
+1. **Cartridge facts live in the recipe.** Anything that differs between releases on the same hardware is declared in `src/games/<system>/<game>/recipe.json` and read by the machine. Machine code does not hard-code it. Examples:
+   - N64: RDRAM size (4 MiB, or 8 MiB with the Expansion Pak), TV type and video clock, CIC and boot program, entry point, save type and size, byte order, microcode.
+   - NES: board wiring, mirroring, PRG/CHR sizes, NTSC or PAL timing.
+   - C64: disk format, loader, PAL or NTSC.
+2. **Machine code never names a game.** `src/systems/`, `src/runtime/` and `src/transpiler/` do not import from `src/games/`; [`architecture.test.ts`](../src/architecture.test.ts) enforces this. They also contain no game identifiers or game-specific constants. Comments may cite a game as evidence for a hardware behaviour. High-level microcode implementations are keyed by the microcode's bytes, not by the game that ships it.
+3. **Start-up is shared.** The state a console's boot program or KERNAL leaves behind (for N64, the post-IPL3 RDRAM contents and `osTvType`/`osRomBase`/`osMemSize`) is built by the system from recipe facts. A game study only adds what is genuinely its own.
+4. **Unsupported hardware stops by name.** A cartridge that needs something the machine lacks (an Expansion Pak, a CIC challenge, a save type, a mapper) stops with a diagnostic naming it. The machine never guesses or substitutes another game's value.
+5. **Lift before you add.** When a new cartridge contradicts a hard-coded value, first move that value into the recipes, with every existing game still passing its tests. Only then add the new game's code.
+6. **Every cartridge has the same minimum:**
+   - a pinned recipe (raw and canonical hashes, release identity);
+   - a row in [ROMS.md](ROMS.md);
+   - an identification check;
+   - a boot test that skips when the media is not installed, and records how far the shared machine runs it;
+   - a README stating what is and is not verified.
+
+### Known N64 assumptions still to lift
+
+Super Mario 64 was the only N64 cartridge until Donkey Kong 64 (USA) was added under #11. This table tracks the SM64 values in shared N64 code and how far each has been lifted:
+
+| Assumption                                                                           | Where                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| RDRAM is 4 MiB                                                                       | lifted for the machine (`N64Memory`/`N64System` take `ramBytes` from the recipe); still fixed in the `N64Player` launch check and the ROM Desk RDRAM region in `web/app.ts`                      |
+| PAL video clock (49.66 MHz)                                                          | `N64Video.advance`                                                                                                                                                                               |
+| 512-byte EEPROM                                                                      | `N64Player` and the SM64 playback helpers                                                                                                                                                        |
+| 40 ms game frame (PAL, 25 Hz)                                                        | the paced presenter in `web/app.ts`, the `roms measure` default                                                                                                                                  |
+| Post-IPL3 state is declared, not executed                                            | now shared and recipe-driven (`src/systems/n64/startup.ts`), but it does not run the cartridge's IPL3, so CIC-specific effects are missing: DK64 stops at its CIC-6105 check. Next: execute IPL3 |
+| Microcode recognised by hash: aspMain (audio ABI 1) and Fast3D as shipped in SM64 EU | `aspmain.ts`, `fast3d.ts`: correctly keyed; other microcode (DK64 is expected to use F3DEX2) runs as original code until implemented                                                             |
+
 ## Verification and honesty
 
 Original instruction recovery and exported static replay must agree on CPU state, RAM, devices, recorded input and capture-enabled pixels/audio. Independent synthetic tests check hardware rules and arithmetic. Comparing two executions of our own hardware model establishes internal consistency, not independent hardware accuracy. A play tier is checked against the reference tier on recorded routes; that comparison establishes agreement between our two tiers, not hardware accuracy for either.

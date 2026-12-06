@@ -10,6 +10,14 @@ export interface GameRecipeSummary {
   system: string;
   mediaDirectory?: string;
   media: { name: string; sha256: string; role?: string }[];
+  /** `local`: a study pinned and tested where its media is installed, but not
+   * sealed into the CI media bundle or published with the site. Shipping it
+   * is the owner's decision (docs/ROMS.md#local-studies). */
+  delivery?: 'site' | 'local';
+}
+/** Recipes the site and the CI media bundle carry. */
+export function deliveredOnSite(recipe: GameRecipeSummary): boolean {
+  return recipe.delivery !== 'local';
 }
 /** One source-owned discovery path for the library, media bundles and identify. */
 export async function gameSources(root = join(repositoryRoot, 'src/games')) {

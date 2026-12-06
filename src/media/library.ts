@@ -1,7 +1,7 @@
 import { join, resolve, sep } from 'node:path';
 import { Diagnostic } from '../core.js';
 import { repositoryRoot } from '../paths.js';
-import { gameSources } from '../game-library.js';
+import { deliveredOnSite, gameSources } from '../game-library.js';
 
 export interface PinnedMedium {
   id: string;
@@ -17,6 +17,9 @@ export interface PinnedMedium {
 export async function pinnedMedia(): Promise<PinnedMedium[]> {
   const result: PinnedMedium[] = [];
   for (const { key, recipe } of await gameSources()) {
+    if (!deliveredOnSite(recipe)) {
+      continue;
+    }
     if (!recipe.mediaDirectory || !Array.isArray(recipe.media)) {
       throw new Diagnostic(
         'MEDIA_RECIPE',

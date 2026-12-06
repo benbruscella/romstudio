@@ -18,6 +18,13 @@ Use the Node version pinned in `.nvmrc` (currently 26.13.0). Original game media
 
 ## Add a game
 
+Every system needs at least three games, so machine code can be told apart from one cartridge's facts. Follow [Systems and cartridges](docs/ARCHITECTURE.md#systems-and-cartridges) and the checklist in [ROMS.md](docs/ROMS.md#adding-a-cartridge-or-disk):
+
+- hardware facts go in the recipe;
+- machine code never names a game;
+- move a hard-coded value into the recipes before adding a game that contradicts it;
+- a new game starts as a local study.
+
 1. **Identify the bytes.** Run `roms identify <file-or-folder>`. Record SHA-256, release notes, format, entry vectors/load address and evidence for the system. A raw chip filename does not establish its board wiring.
 2. **Create `src/games/<system>/<game>/recipe.json`.** Pin every source hash and media role/order; specify system, timing, local media directory and reviewed launch settings. See the existing [C64](src/games/c64/nebulus/recipe.json), [NES](src/games/nes/smb/recipe.json) and [N64](src/games/n64/sm64/recipe.json) recipes. Recognition is separate from playability. Byte-order normalization retains a separate original identity.
 3. **Recover startup.** Put bounded analysis in the game's `recovery/` folder. Reuse system buses and the shared transpiler. Record gaps, unknown memory, unpacking writes, disk requests, input and declared launch fixtures. Preserve original files.

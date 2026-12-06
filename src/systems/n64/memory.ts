@@ -9,42 +9,65 @@ import { N64Display } from './display.js';
 
 /** CPU-visible N64 memory. Addresses are physical or the unmapped KSEG0/KSEG1
  * aliases. TLB-mapped virtual addresses must be translated by the CPU first. */
+/** Installed RDRAM: the base 4 MiB, or 8 MiB with the Expansion Pak. */
+export const n64BaseRamBytes = 0x400000,
+  n64ExpandedRamBytes = 0x800000;
+export type N64RamBytes = typeof n64BaseRamBytes | typeof n64ExpandedRamBytes;
+
 export class N64Memory implements Vr4300Memory {
   /** Clock owner synchronizes elapsed device time before MMIO/inspection. */
   beforeDeviceAccess: (() => void) | undefined;
 
-  readonly ram = new Vr4300Ram();
-  private readonly ramView = new DataView(
-    this.ram.bytes.buffer,
-    this.ram.bytes.byteOffset,
-    this.ram.bytes.byteLength,
-  );
+  readonly ram: Vr4300Ram;
+  private readonly ramView: DataView;
   readonly pif = new Uint8Array(64);
   readonly interrupts = new N64Interrupts();
-  readonly display = new N64Display(
-    this.ram.bytes,
-    (address) => this.signal.memory[address & 0xfff]!,
-    () => {
-      this.interrupts.pending |= 32;
-    },
-  );
+  readonly display: N64Display;
   readonly video = new N64Video(() => {
     this.interrupts.pending |= 8;
   });
   readonly peripheral: N64Peripheral;
   readonly serial: N64Serial;
-  readonly audio = new N64Audio(this.ram.bytes, (asserted) => {
-    this.interrupts.pending = asserted ? this.interrupts.pending | 4 : this.interrupts.pending & ~4;
-  });
-  readonly signal = new N64Signal(this.ram.bytes, (asserted) => {
-    this.interrupts.pending = asserted ? this.interrupts.pending | 1 : this.interrupts.pending & ~1;
-  });
+  readonly audio: N64Audio;
+  readonly signal: N64Signal;
   private readonly pifView = new DataView(this.pif.buffer);
   private readonly cartridge: Uint8Array;
   private readonly cartridgeView: DataView;
   readonly accesses: { write: boolean; address: number; value: number }[] = [];
 
-  constructor(cartridge: Uint8Array, eepromBytes: 0 | 512 | 2048 = 0) {
+  /** `ramBytes`: installed RDRAM, a cartridge fact from its recipe: 4 MiB,
+   * or 8 MiB with the Expansion Pak. */
+  constructor(
+    cartridge: Uint8Array,
+    eepromBytes: 0 | 512 | 2048 = 0,
+    ramBytes: N64RamBytes = n64BaseRamBytes,
+  ) {
+    if (ramBytes !== n64BaseRamBytes && ramBytes !== n64ExpandedRamBytes) {
+      throw new Error('N64 RDRAM is 4 MiB, or 8 MiB with the Expansion Pak.');
+    }
+    this.ram = new Vr4300Ram(ramBytes);
+    this.ramView = new DataView(
+      this.ram.bytes.buffer,
+      this.ram.bytes.byteOffset,
+      this.ram.bytes.byteLength,
+    );
+    this.display = new N64Display(
+      this.ram.bytes,
+      (address) => this.signal.memory[address & 0xfff]!,
+      () => {
+        this.interrupts.pending |= 32;
+      },
+    );
+    this.audio = new N64Audio(this.ram.bytes, (asserted) => {
+      this.interrupts.pending = asserted
+        ? this.interrupts.pending | 4
+        : this.interrupts.pending & ~4;
+    });
+    this.signal = new N64Signal(this.ram.bytes, (asserted) => {
+      this.interrupts.pending = asserted
+        ? this.interrupts.pending | 1
+        : this.interrupts.pending & ~1;
+    });
     this.cartridge = cartridge.slice();
     this.cartridgeView = new DataView(this.cartridge.buffer);
     this.peripheral = new N64Peripheral(this.ram.bytes, this.cartridge, (asserted) => {
