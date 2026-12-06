@@ -22,11 +22,31 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { nesProgramInstructions } from './nes-code.js';
 import { pcm16Wave } from './audio-file.js';
+import { reviewedSymbols, structuredStudy, type StructuredStudy } from './structured-study.js';
+import type { EntrySample } from '../transpiler/mos6502-structure-check.js';
+
+/** Rebuild 64 KiB memory images for captured entry states: internal RAM and its
+ * mirrors at $0000–$1FFF, the cartridge's mapped $6000–$FFFF. Device registers
+ * read as zero, the same for both forms under comparison. */
+function nesEntrySamples(result: NesAnalysisResult): EntrySample[] {
+  const windows = result.entries?.windows ?? {};
+  return (result.entries?.samples ?? []).map((sample) => {
+    const memory = new Uint8Array(65536);
+    const ram = Buffer.from(sample.ram, 'base64');
+    for (let address = 0; address < 0x2000; address++) {
+      memory[address] = ram[address & 0x7ff]!;
+    }
+    memory.set(Buffer.from(windows[sample.cartridge]!, 'base64'), 0x6000);
+    return { entry: sample.address, cpu: sample.cpu, memory };
+  });
+}
 
 export interface NesGameStudy {
   id: string;
   title: string;
   routes: readonly NesRoute[];
+  /** Build checked structured routines for Learn (issue #10). */
+  structured?: boolean;
 }
 export type NesBuildOptions = StartupOptions & {
   onProgress?: (message: string) => void;
@@ -99,6 +119,7 @@ export async function buildNesGame(study: NesGameStudy, options: NesBuildOptions
       launch,
       route,
       captureAudio: route.id === 'example',
+      ...(study.structured ? { captureEntries: true } : {}),
     });
     if (result.pcm) {
       await writeFile(
@@ -108,7 +129,7 @@ export async function buildNesGame(study: NesGameStudy, options: NesBuildOptions
     }
     await writeFile(
       join(directory, `analysis/${route.id}.json`),
-      JSON.stringify({ ...result, pixels: undefined, pcm: undefined }),
+      JSON.stringify({ ...result, pixels: undefined, pcm: undefined, entries: undefined }),
     );
     delete result.pcm;
     traces.push({ route, result });
@@ -138,6 +159,25 @@ export async function buildNesGame(study: NesGameStudy, options: NesBuildOptions
     });
   await writeFile(join(directory, 'analysis/original.asm'), listing(instructions));
   const checks: { name: string; passed: boolean }[] = [];
+  let structured: StructuredStudy | undefined;
+  if (study.structured) {
+    options.onProgress?.(`Structuring ${study.title} routines`);
+    structured = await structuredStudy({
+      traces: traces.map((trace) => trace.result.trace!),
+      staticInstructions: controlFlow.instructions,
+      vectors: { nmi: seeds[0]!, reset: seeds[1]!, irq: seeds[2]! },
+      samples: traces.flatMap((trace) => nesEntrySamples(trace.result)),
+      symbols: await reviewedSymbols(`nes/${study.id}`),
+      scope: `Routines reachable from the reset, NMI and IRQ vectors and from the ${traces.length} recorded routes (${study.routes.map((route) => route.id).join(', ')}). Executed routines were compared with the address-function form from machine states captured at their entries on those routes.`,
+    });
+    await writeFile(join(directory, 'analysis/structured-study.json'), JSON.stringify(structured));
+    checks.push({
+      name: 'structured-routines',
+      passed:
+        structured.report.executedRoutines > 0 &&
+        structured.report.checkedExecutedRoutines === structured.report.executedRoutines,
+    });
+  }
   // The exported-program replays only feed the checks below; package files never use them.
   if (verify) {
     const temporary = await mkdtemp(join(tmpdir(), 'rom-studio-nes-'));
@@ -197,6 +237,7 @@ export async function buildNesGame(study: NesGameStudy, options: NesBuildOptions
     pixels: example.result.pixels,
     program,
     titleModules: [`games/nes/${study.id}/web/title.js`, 'systems/nes/title.js'],
+    ...(structured ? { structuredRoutines: structured } : {}),
     learning: ['README.md', 'docs/STARTUP.md', 'docs/AUDIO.md'].map((name) => ({
       source: join(repositoryRoot, `src/games/nes/${study.id}`, name),
       relative: 'learn/' + name,

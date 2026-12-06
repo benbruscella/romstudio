@@ -51,6 +51,133 @@ export async function loadCodeObservations(directory: string, request: typeof fe
   return { mappings: [...mappings, ...pages.flat()], scope };
 }
 
+interface StructuredRoutineView {
+  entry: number;
+  label: string;
+  name?: { text: string; detail: string; evidence: string };
+  executed: boolean;
+  visits: number;
+  instructions: number;
+  executedInstructions: number;
+  sections: number;
+  text: string;
+  checks: {
+    structure: string;
+    samples: number;
+    passed: number;
+    budgeted: number;
+    failures: unknown[];
+  };
+}
+
+/** Checked structured routines: a readable second view of the original program. */
+export async function structuredRoutines(file: string): Promise<HTMLElement> {
+  const response = await fetch(file);
+  if (!response.ok) {
+    throw new Error('Rebuild this game to include its structured routines.');
+  }
+  const study = (await response.json()) as {
+    schemaVersion: number;
+    scope: string;
+    routines: StructuredRoutineView[];
+    report: Record<string, number | unknown>;
+  };
+  if (study.schemaVersion !== 1 || !Array.isArray(study.routines)) {
+    throw new Error('Invalid structured routine file.');
+  }
+  const hex = (value: number) => '$' + value.toString(16).toUpperCase().padStart(4, '0');
+  const root = document.createElement('section');
+  root.className = 'code-explorer';
+  const title = document.createElement('h2');
+  title.textContent = 'Structured routines';
+  const note = document.createElement('p');
+  const report = study.report;
+  note.textContent =
+    `Loops, conditionals and calls recovered from the original program's block graph. ` +
+    `Each routine is checked two ways: its structure is walked against the block graph on generated branch outcomes, ` +
+    `and executed routines are run beside the generated address functions from machine states captured on the recorded routes, ` +
+    `comparing registers, memory and every bus access. ${report.checkedExecutedRoutines} of ${report.executedRoutines} executed routines pass; ` +
+    `${report.structuredExecutedInstructions} of ${report.executedInstructions} executed instructions are inside them, and ` +
+    `${report.neverExecutedInstructions} statically reachable instructions never ran on these routes. ` +
+    `Names come from the reviewed symbol file (${report.reviewedNames} routines); others keep their address. ${study.scope}`;
+  const label = document.createElement('label');
+  label.textContent = 'Routine (name or hex address) ';
+  const input = document.createElement('input');
+  input.placeholder = study.routines[0] ? study.routines[0].label : '';
+  input.setAttribute('aria-label', 'Routine name or hexadecimal address');
+  label.append(input);
+  const layout = document.createElement('div');
+  layout.className = 'code-layout';
+  const list = document.createElement('div');
+  list.className = 'instruction-list';
+  list.setAttribute('aria-label', 'Routines');
+  const detail = document.createElement('div'),
+    metadata = document.createElement('p'),
+    text = document.createElement('pre');
+  detail.append(metadata, text);
+  layout.append(list, detail);
+  root.append(title, note, label, layout);
+  const show = (routine: StructuredRoutineView) => {
+    const checks = routine.checks;
+    const parts = [
+      `${hex(routine.entry)}`,
+      routine.executed
+        ? `${routine.executedInstructions} of ${routine.instructions} instructions executed; entered ${routine.visits.toLocaleString()} times`
+        : 'never executed on the recorded routes (statically reachable)',
+      `structure check ${checks.structure}`,
+      checks.samples
+        ? `${checks.passed} of ${checks.samples} entry states matched the address functions` +
+          (checks.budgeted
+            ? ` (${checks.budgeted} stopped at the instruction budget and were compared there)`
+            : '')
+        : routine.executed
+          ? 'no entry state was captured, so only the structure check applies'
+          : 'not run (no entry states)',
+    ];
+    if (routine.sections) {
+      parts.push(`${routine.sections} labelled section(s) reached by goto`);
+    }
+    if (routine.name) {
+      parts.push(
+        `${routine.name.text}: ${routine.name.detail} (evidence: ${routine.name.evidence})`,
+      );
+    }
+    metadata.textContent = parts.join(' · ');
+    text.textContent = routine.text;
+    for (const button of Array.from(list.querySelectorAll('button'))) {
+      button.setAttribute('aria-pressed', String(button.dataset.entry === String(routine.entry)));
+    }
+  };
+  const render = () => {
+    const query = input.value
+      .trim()
+      .replace(/^(?:\$|0x)/i, '')
+      .toLowerCase();
+    const filtered = query
+      ? study.routines.filter(
+          (r) => r.label.toLowerCase().includes(query) || r.entry.toString(16).startsWith(query),
+        )
+      : study.routines;
+    list.replaceChildren();
+    for (const routine of filtered) {
+      const button = document.createElement('button');
+      button.textContent = `${hex(routine.entry)}  ${routine.label}${routine.executed ? '' : '  (not executed)'}`;
+      button.dataset.entry = String(routine.entry);
+      button.addEventListener('click', () => show(routine));
+      list.append(button);
+    }
+    if (filtered[0]) {
+      show(filtered[0]);
+    } else {
+      metadata.textContent = 'No routine matches.';
+      text.textContent = '';
+    }
+  };
+  input.addEventListener('input', render);
+  render();
+  return root;
+}
+
 export async function codeExplorer(directory: string): Promise<HTMLElement> {
   const { mappings, scope } = await loadCodeObservations(directory);
   const root = document.createElement('section');

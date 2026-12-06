@@ -9,6 +9,7 @@ const start = [
 export const tetrisStudy = {
   id: 'tetris',
   title: 'Tetris',
+  structured: true,
   routes: [
     { id: 'title-idle', frames: 300, inputs: [{ frame: 0, buttons: 0 }] },
     {

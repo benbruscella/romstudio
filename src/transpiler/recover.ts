@@ -24,6 +24,13 @@ export interface RecoveryResult {
   boundaryOperations: number;
   variants: ObservedVariant[];
   recent: { pc: number; text: string }[];
+  /** Control flow this run took, for basic blocks (see mos6502-blocks.ts). */
+  flow: {
+    /** [instruction address, next source address, count], sorted. */
+    edges: [number, number, number][];
+    /** Source addresses fetched first after a system boundary operation. */
+    entries: number[];
+  };
 }
 export interface RecoveryOptions extends DecodeOptions {
   stopAt: number;
@@ -81,6 +88,10 @@ export function recover(machine: Machine, options: RecoveryOptions): RecoveryRes
     stop: RecoveryResult['stop'] = 'instruction-budget';
   let boundaryOperations = 0;
   let gap: RecoveryResult['gap'];
+  // Keyed by from * 65536 + to: one integer per edge keeps the hot loop cheap.
+  const flowEdges = new Map<number, number>(),
+    flowEntries = new Set<number>();
+  let afterBoundary = true;
   const initialInstructions = machine.instructions;
   try {
     while (machine.instructions - initialInstructions < options.maxInstructions) {
@@ -92,6 +103,7 @@ export function recover(machine: Machine, options: RecoveryOptions): RecoveryRes
         if (++boundaryOperations > maxBoundaryOperations) {
           machine.gap('service-budget', 'System service/interrupt boundary budget exhausted.');
         }
+        afterBoundary = true;
         continue;
       }
       let block = last.get(machine.pc);
@@ -156,8 +168,15 @@ export function recover(machine: Machine, options: RecoveryOptions): RecoveryRes
       if (recent.length > 32) {
         recent.shift();
       }
+      if (afterBoundary) {
+        flowEntries.add(machine.pc);
+        afterBoundary = false;
+      }
+      const from = block.instruction.address;
       block.step(machine);
       block.observation.visits++;
+      const edge = from * 65536 + machine.pc;
+      flowEdges.set(edge, (flowEdges.get(edge) ?? 0) + 1);
     }
     if (machine.pc === options.stopAt || options.stopWhen?.(machine)) {
       stop = 'checkpoint';
@@ -177,5 +196,11 @@ export function recover(machine: Machine, options: RecoveryOptions): RecoveryRes
     boundaryOperations,
     variants: [...compiled.values()].map((b) => b.observation),
     recent,
+    flow: {
+      edges: [...flowEdges]
+        .sort(([a], [b]) => a - b)
+        .map(([key, count]) => [Math.floor(key / 65536), key % 65536, count]),
+      entries: [...flowEntries].sort((a, b) => a - b),
+    },
   };
 }

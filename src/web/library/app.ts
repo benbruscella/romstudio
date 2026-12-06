@@ -1,6 +1,6 @@
 import type { CatalogGame } from '../../build/site.js';
 import type { LearningMaterial } from '../../build/learn.js';
-import { codeExplorer } from './code.js';
+import { codeExplorer, structuredRoutines } from './code.js';
 import { historyRouter, libraryRoute } from './router.js';
 import { identifyMedia, sha256Hex, type KnownMedia } from './identify.js';
 
@@ -113,9 +113,10 @@ try {
         ]
       : [];
     const selectedSource = sources.find((source) => source.chapter === chapter);
+    const routinesSelected = chapter === 'routines' && Boolean(game.structuredRoutines);
     for (const item of material.chapters) {
       const anchor = link(item.title, `${game.system}/${game.id}/learn/${item.slug}`);
-      if (item === current && !selectedSource) {
+      if (item === current && !selectedSource && !routinesSelected) {
         anchor.setAttribute('aria-current', 'page');
       }
       navigation.append(anchor);
@@ -126,6 +127,23 @@ try {
         explorerLink.setAttribute('aria-current', 'page');
       }
       navigation.append(explorerLink);
+    }
+    if (game.structuredRoutines) {
+      const routinesLink = link('Structured routines', `${game.system}/${game.id}/learn/routines`);
+      if (routinesSelected) {
+        routinesLink.setAttribute('aria-current', 'page');
+      }
+      navigation.append(routinesLink);
+    }
+    if (routinesSelected) {
+      const routinesView = await structuredRoutines(url(game.structuredRoutines));
+      if (version !== revision) {
+        return;
+      }
+      view.append(navigation, routinesView);
+      items.append(view);
+      requestAnimationFrame(showCurrentChapter);
+      return;
     }
     if (selectedSource) {
       const explorer = await codeExplorer(url(selectedSource.directory));

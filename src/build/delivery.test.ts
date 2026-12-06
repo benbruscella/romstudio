@@ -23,6 +23,7 @@ test('an unfinished game stays out of public execution while Learn keeps its evi
     'game-code/rsp/observed-source.json',
     'game-code/observations/0000.json',
     'game-code/rsp-play/observations/0001.json',
+    'game-code/structured-routines.json',
     'learn/README.md',
     'reference-final.png',
   ]) {
