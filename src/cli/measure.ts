@@ -1,11 +1,11 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, openSync } from 'node:fs';
 import { tmpdir, cpus, platform, release, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Diagnostic } from '../core.js';
 import { serveWeb } from '../build/serve.js';
-import { summarizeIntervals, type IntervalSummary } from '../web/frame-stats.js';
+import { percentile, summarizeIntervals, type IntervalSummary } from '../web/frame-stats.js';
 
 /** Browser frame-pacing measurement (issue #11).
  *
@@ -28,19 +28,43 @@ export interface MeasureOptions {
   /** Stop measuring once the route has delivered this many controller polls. */
   untilPolls?: number;
   screenshot?: string;
+  /** Save the game canvas to this directory every `shotEvery` controller polls
+   * (for developing routes; capturing perturbs timing). */
+  shots?: string;
+  shotEvery?: number;
+  /** Send this many C-up key taps through Chrome's input pipeline during the
+   * window and report input-to-picture latency. Ignored by routes. */
+  latency?: number;
   onProgress?: (message: string) => void;
 }
 
 interface Snapshot {
-  produced: { at: number; ticks: number }[];
+  produced: { at: number; ticks: number; polls: number }[];
   drawn: number[];
   arrived: number[];
   presented: number[];
   busy: number;
+  rdpBusy: number;
+  stalled: number;
+  inputs: {
+    pressed: number;
+    received: number;
+    produced?: number;
+    drawn?: number;
+    presented?: number;
+  }[];
   started: number;
   last: { polls: number; ticks: number; fullSyncs: number; highLevelTasks: number };
   gap?: string;
-  audio: { buffers: number; underruns: number; overruns: number; seconds: number; active: boolean };
+  audio: {
+    buffers: number;
+    underruns: number;
+    overruns: number;
+    seconds: number;
+    active: boolean;
+    /** Queue lead in seconds at the end of the window (grows after underruns). */
+    lead?: number;
+  };
 }
 
 export interface MeasureResult {
@@ -54,16 +78,58 @@ export interface MeasureResult {
   window: { seconds: number; warmup: number; period: number };
   /** Guest frames completed (VI FullSync), pictures finished, pictures shown. */
   produced: IntervalSummary;
+  /** How late each produced frame was against a steady clock: wall time
+   * minus guest time, relative to the best-paced frame of the previous two
+   * seconds (50 frames). Intervals mix early and late frames; lateness within
+   * one period means a one-period buffer can show every frame evenly. */
+  lateness?: {
+    p50: number;
+    p95: number;
+    p99: number;
+    max: number;
+    overPeriod: number;
+    /** Frames more than 120 ms late: the player restarts pacing there, as
+     * after a level load, and later frames are measured from the new start. */
+    hitches: number;
+  };
   drawn: IntervalSummary;
   presented: IntervalSummary;
   /** Guest clock relative to real time: 1 means full speed. */
   guestSpeed: number;
   /** Fraction of the window the machine worker spent running the machine. */
   machineBusy: number;
-  audio: { buffers: number; underruns: number; overruns: number; seconds: number; active: boolean };
+  /** Fraction of wall time the RDP worker spent drawing, and the machine
+   * spent waiting for it (two tasks already in flight). */
+  rdpBusy: number;
+  machineStalled: number;
+  /** Key event to picture on screen, and its stages, in milliseconds. */
+  latency?: {
+    sent: number;
+    presented: number;
+    total: LatencySummary;
+    toWorker: LatencySummary;
+    toFrame: LatencySummary;
+    toDrawn: LatencySummary;
+    toScreen: LatencySummary;
+  };
+  audio: {
+    buffers: number;
+    underruns: number;
+    overruns: number;
+    seconds: number;
+    active: boolean;
+    /** Queue lead in seconds at the end of the window (grows after underruns). */
+    lead?: number;
+  };
   progress: { polls: number; fullSyncs: number; ticks: number };
   pageErrors: string[];
+  /** Produced intervals over 1.5 periods: wall milliseconds, guest
+   * milliseconds at 93.75 MHz (long on hardware too, as during level loads,
+   * when guest time is as long as wall time) and the poll they ended at. */
+  longFrames: { ms: number; guestMs: number; poll: number }[];
   gap?: string;
+  /** Why measurement ended early: a renderer crash or an unresponsive page. */
+  stopped?: string;
 }
 
 const CHROME_PATHS = [
@@ -153,7 +219,7 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function launchChrome(
   headed: boolean,
-): Promise<{ process: ChildProcess; ws: string; profile: string }> {
+): Promise<{ stop: () => Promise<void>; ws: string; profile: string }> {
   const binary = CHROME_PATHS.find((path) => existsSync(path));
   if (!binary) {
     throw new Diagnostic('MEASURE_BROWSER', 'Chrome was not found; set CHROME_PATH.');
@@ -169,22 +235,78 @@ async function launchChrome(
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows',
-    '--window-size=1200,900',
-    ...(headed ? [] : ['--headless=new']),
+    // Headed runs are for watching: a small window in a corner.
+    ...(headed ? ['--window-size=760,700', '--window-position=40,40'] : ['--window-size=1200,900']),
+    // Headless runs are silent; the audio clock still runs, so underruns count.
+    ...(headed ? [] : ['--headless=new', '--mute-audio']),
     'about:blank',
   ];
-  const child = spawn(binary, args, { stdio: 'ignore' });
+  // MEASURE_CHROME_LOG=<file> keeps Chrome's own log, which names the reason
+  // when a renderer process dies.
+  const log = process.env.MEASURE_CHROME_LOG;
+  // MEASURE_CHROME_ARGS adds Chrome arguments for diagnosis, such as
+  // --js-flags=--no-maglev; results from such runs are not comparable.
+  const extra = process.env.MEASURE_CHROME_ARGS?.split(' ').filter(Boolean) ?? [];
+  args.splice(args.length - 1, 0, ...extra);
+  if (log) {
+    args.splice(args.length - 1, 0, '--enable-logging=stderr', '--v=0');
+  }
+  // On macOS a headed Chrome opens with `open -g`, in the background, so it
+  // does not take focus from whatever the person is doing.
+  const bundle = binary.match(/^(.*\.app)\/Contents\/MacOS\//)?.[1];
+  const background = headed && platform() === 'darwin' && bundle !== undefined;
+  const child: ChildProcess = background
+    ? spawn('open', ['-g', '-n', '-a', bundle, '--args', ...args], { stdio: 'ignore' })
+    : spawn(binary, args, {
+        stdio: ['ignore', 'ignore', log ? openSync(log, 'w') : 'ignore'],
+      });
+  // Chrome's own processes for this profile (`open` exits at once).
+  const killProfile = (signal: string) =>
+    new Promise<void>((resolve) =>
+      spawn('pkill', [`-${signal}`, '-f', `user-data-dir=${profile}`]).once('exit', () =>
+        resolve(),
+      ),
+    );
+  const running = () =>
+    new Promise<boolean>((resolve) =>
+      spawn('pgrep', ['-f', `user-data-dir=${profile}`]).once('exit', (code) =>
+        resolve(code === 0),
+      ),
+    );
+  // Never leave a playing Chrome behind if this process dies before cleanup.
+  const orphan = () => {
+    child.kill('SIGKILL');
+    spawnSync('pkill', ['-KILL', '-f', `user-data-dir=${profile}`]);
+  };
+  process.once('exit', orphan);
+  const stop = async () => {
+    process.off('exit', orphan);
+    if (!background) {
+      const exited = new Promise((resolve) => child.once('exit', resolve));
+      child.kill();
+      if (!(await Promise.race([exited.then(() => true), delay(5000).then(() => false)]))) {
+        child.kill('SIGKILL');
+        await exited;
+      }
+      return;
+    }
+    await killProfile('TERM');
+    for (let wait = 0; wait < 50 && (await running()); wait++) {
+      await delay(100);
+    }
+    await killProfile('KILL');
+  };
   const portFile = join(profile, 'DevToolsActivePort');
   for (let attempt = 0; attempt < 200; attempt++) {
     if (existsSync(portFile)) {
       const [port, path] = (await readFile(portFile, 'utf8')).split('\n');
       if (port && path) {
-        return { process: child, ws: `ws://127.0.0.1:${port}${path}`, profile };
+        return { stop, ws: `ws://127.0.0.1:${port}${path}`, profile };
       }
     }
     await delay(50);
   }
-  child.kill();
+  await stop();
   throw new Diagnostic('MEASURE_BROWSER', 'Chrome did not open its DevTools port.');
 }
 
@@ -200,11 +322,25 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
   const chrome = await launchChrome(options.headed === true);
   const cdp = await Cdp.connect(chrome.ws);
   const errors: string[] = [];
+  let crashed = false;
   try {
     const version = await cdp.send<{ product: string }>('Browser.getVersion');
-    const { targetId } = await cdp.send<{ targetId: string }>('Target.createTarget', {
-      url: 'about:blank',
-    });
+    // Browser-level crash events carry the renderer's termination status.
+    await cdp.send('Target.setDiscoverTargets', { discover: true });
+    // Use the window's own first tab: a background tab is hidden and gets no
+    // animation frames, so nothing would be presented.
+    const { targetInfos } = await cdp.send<{
+      targetInfos: { targetId: string; type: string }[];
+    }>('Target.getTargets');
+    const firstPage = targetInfos.find((target) => target.type === 'page');
+    const targetId =
+      firstPage?.targetId ??
+      (
+        await cdp.send<{ targetId: string }>('Target.createTarget', {
+          url: 'about:blank',
+          background: true,
+        })
+      ).targetId;
     const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', {
       targetId,
       flatten: true,
@@ -212,7 +348,21 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
     const page = <T = Record<string, unknown>>(method: string, params = {}) =>
       cdp.send<T>(method, params, sessionId);
     await page('Page.enable');
+    // MEASURE_HEAP=1: attach to the page's workers and report their V8 heaps.
+    const heapWatch = process.env.MEASURE_HEAP === '1';
+    // MEASURE_PROFILE=<file>: a V8 CPU profile of the machine worker.
+    const profilePath = process.env.MEASURE_PROFILE;
+    let profiling: string | undefined;
+    const workers: { sessionId: string; url: string }[] = [];
+    if (heapWatch || profilePath) {
+      await page('Target.setAutoAttach', {
+        autoAttach: true,
+        waitForDebuggerOnStart: false,
+        flatten: true,
+      });
+    }
     await page('Runtime.enable');
+    await page('Inspector.enable');
     if (options.route) {
       await page('Page.addScriptToEvaluateOnNewDocument', {
         source: `window.romStudioRoute = ${JSON.stringify(options.route)};`,
@@ -222,10 +372,22 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
     const url = new URL(`games/${options.game}/index.html?${query}`, web.url).href;
     await page('Page.navigate', { url });
     const evaluate = async <T>(expression: string): Promise<T> => {
-      const result = await page<{
-        result: { value?: T };
-        exceptionDetails?: { text: string };
-      }>('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+      if (crashed || cdp.events.some((event) => event.method === 'Inspector.targetCrashed')) {
+        throw new Diagnostic('MEASURE_CRASH', 'The page crashed (Chrome renderer).');
+      }
+      let result: { result: { value?: T }; exceptionDetails?: { text: string } };
+      try {
+        result = await page('Runtime.evaluate', {
+          expression,
+          returnByValue: true,
+          awaitPromise: true,
+        });
+      } catch (error) {
+        if (cdp.events.some((event) => event.method === 'Inspector.targetCrashed')) {
+          throw new Diagnostic('MEASURE_CRASH', 'The page crashed (Chrome renderer).');
+        }
+        throw error;
+      }
       if (result.exceptionDetails) {
         throw new Error(result.exceptionDetails.text);
       }
@@ -237,6 +399,36 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
       );
     const collectErrors = () => {
       for (const event of cdp.events.splice(0)) {
+        if (event.method === 'Target.attachedToTarget') {
+          const attached = event.params as { sessionId: string; targetInfo: { url: string } };
+          workers.push({ sessionId: attached.sessionId, url: attached.targetInfo.url });
+          if (profilePath && !profiling && /\/worker\.js/.test(attached.targetInfo.url)) {
+            profiling = attached.sessionId;
+            void cdp
+              .send('Profiler.enable', {}, profiling)
+              .then(() => cdp.send('Profiler.setSamplingInterval', { interval: 500 }, profiling))
+              .then(() => cdp.send('Profiler.start', {}, profiling))
+              .catch(() => {});
+          }
+          void cdp
+            .send(
+              'Target.setAutoAttach',
+              { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
+              attached.sessionId,
+            )
+            .catch(() => {});
+          continue;
+        }
+        if (event.method === 'Target.targetCrashed') {
+          const info = event.params as { status: string; errorCode: number };
+          errors.push(`Renderer terminated: status ${info.status}, code ${info.errorCode}.`);
+          crashed = true;
+          continue;
+        }
+        if (event.method === 'Inspector.targetCrashed') {
+          crashed = true;
+          errors.push('The page crashed (Chrome renderer).');
+        }
         if (event.method === 'Runtime.exceptionThrown') {
           const details = event.params.exceptionDetails as {
             text: string;
@@ -270,13 +462,82 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
     }
     options.onProgress?.(`Warming up for ${options.warmup} s`);
     await delay(options.warmup * 1000);
+    // MEASURE_TRACE=<file>: record a Chrome trace of the measured window (V8
+    // garbage collection, compilation and worker tasks) to find hitches.
+    const tracePath = process.env.MEASURE_TRACE;
+    if (tracePath) {
+      await cdp.send('Tracing.start', {
+        transferMode: 'ReportEvents',
+        traceConfig: {
+          includedCategories: ['v8', 'disabled-by-default-v8.gc', 'devtools.timeline', 'toplevel'],
+        },
+      });
+    }
     const before = (await snapshot())!;
     const from = Date.now();
     options.onProgress?.(`Measuring for up to ${options.seconds} s`);
     let after = before;
+    let nextShot = 0;
+    if (options.shots) {
+      await mkdir(options.shots, { recursive: true });
+    }
+    let stopped: string | undefined;
+    let heapReport = -1;
+    const taps = options.latency ?? 0;
+    let tapped = 0;
+    const tap = async () => {
+      const key = { code: 'KeyI', key: 'i', windowsVirtualKeyCode: 73 };
+      await page('Input.dispatchKeyEvent', { type: 'keyDown', ...key });
+      await delay(60);
+      await page('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+    };
     while (Date.now() - from < options.seconds * 1000) {
       await delay(250);
-      after = (await snapshot())!;
+      try {
+        if (
+          tapped < taps &&
+          Date.now() - from >= ((tapped + 0.5) * options.seconds * 1000) / taps
+        ) {
+          tapped++;
+          await tap();
+        }
+        after = (await snapshot())!;
+        if (profilePath && !profiling) {
+          collectErrors();
+        }
+        if (heapWatch && Math.floor((Date.now() - from) / 10000) !== heapReport) {
+          heapReport = Math.floor((Date.now() - from) / 10000);
+          collectErrors();
+          const sizes = await Promise.all(
+            workers.map((worker) =>
+              cdp
+                .send<{ usedSize: number; totalSize: number }>(
+                  'Runtime.getHeapUsage',
+                  {},
+                  worker.sessionId,
+                )
+                .then(
+                  (heap) =>
+                    `${worker.url.split('/').pop()} ${(heap.usedSize / 2 ** 20).toFixed(0)}/${(heap.totalSize / 2 ** 20).toFixed(0)} MB`,
+                )
+                .catch(() => `${worker.url.split('/').pop()} ?`),
+            ),
+          );
+          options.onProgress?.(`poll ${after.last.polls}: ${sizes.join(' · ')}`);
+        }
+      } catch (error) {
+        // Keep what was measured before a crash or hang; report why it ended.
+        stopped = (error as Error).message;
+        break;
+      }
+      if (options.shots && after.last.polls >= nextShot) {
+        const data = await evaluate<string>(
+          "document.getElementById('screen').toDataURL('image/png')",
+        );
+        const name = `poll-${String(after.last.polls).padStart(5, '0')}.png`;
+        await writeFile(join(options.shots, name), Buffer.from(data.split(',')[1]!, 'base64'));
+        nextShot = after.last.polls + (options.shotEvery ?? 25);
+      }
       if (
         after.gap ||
         (options.untilPolls !== undefined && after.last.polls >= options.untilPolls)
@@ -285,8 +546,28 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
       }
     }
     const to = Date.now();
+    if (profilePath && profiling && !stopped) {
+      const { profile } = await cdp.send<{ profile: unknown }>('Profiler.stop', {}, profiling);
+      await writeFile(profilePath, JSON.stringify(profile));
+      options.onProgress?.(`Profile: ${profilePath}`);
+    }
+    if (tracePath && !stopped) {
+      await cdp.send('Tracing.end');
+      const began = Date.now();
+      while (
+        !cdp.events.some((event) => event.method === 'Tracing.tracingComplete') &&
+        Date.now() - began < 60000
+      ) {
+        await delay(200);
+      }
+      const traceEvents = cdp.events
+        .filter((event) => event.method === 'Tracing.dataCollected')
+        .flatMap((event) => event.params.value as unknown[]);
+      await writeFile(tracePath, JSON.stringify({ traceEvents }));
+      options.onProgress?.(`Trace: ${traceEvents.length} events in ${tracePath}`);
+    }
     collectErrors();
-    if (options.screenshot) {
+    if (options.screenshot && !stopped) {
       const shot = await page<{ data: string }>('Page.captureScreenshot', { format: 'png' });
       await mkdir(dirname(options.screenshot), { recursive: true });
       await writeFile(options.screenshot, Buffer.from(shot.data, 'base64'));
@@ -314,6 +595,7 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
         produced.map((frame) => frame.at),
         options.period,
       ),
+      lateness: summarizeLateness(produced, options.period),
       drawn: summarizeIntervals(within(after.drawn, from, to), options.period),
       presented: summarizeIntervals(within(after.presented, from, to), options.period),
       // 93.75 MHz functional N64 clock; other systems report 0 until they add timing.
@@ -322,12 +604,18 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
           ? Math.round(((last.ticks - first.ticks) / 93750 / wall) * 1000) / 1000
           : 0,
       machineBusy: Math.round(((after.busy - before.busy) / (to - from)) * 1000) / 1000,
+      ...(taps
+        ? { latency: summarizeLatency(tapped, after.inputs.slice(before.inputs.length)) }
+        : {}),
+      rdpBusy: Math.round(((after.rdpBusy - before.rdpBusy) / (to - from)) * 1000) / 1000,
+      machineStalled: Math.round(((after.stalled - before.stalled) / (to - from)) * 1000) / 1000,
       audio: {
         buffers: after.audio.buffers - before.audio.buffers,
         underruns: after.audio.underruns - before.audio.underruns,
         overruns: after.audio.overruns - before.audio.overruns,
         seconds: Math.round((after.audio.seconds - before.audio.seconds) * 100) / 100,
         active: after.audio.active,
+        ...(after.audio.lead !== undefined ? { lead: after.audio.lead } : {}),
       },
       progress: {
         polls: after.last.polls,
@@ -335,22 +623,90 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
         ticks: after.last.ticks,
       },
       pageErrors: errors,
+      longFrames: produced.flatMap((frame, n) => {
+        const ms = n ? frame.at - produced[n - 1]!.at : 0;
+        const guestMs = n ? (frame.ticks - produced[n - 1]!.ticks) / 93750 : 0;
+        return ms > options.period * 1.5
+          ? [{ ms: Math.round(ms), guestMs: Math.round(guestMs), poll: frame.polls }]
+          : [];
+      }),
       ...(after.gap ? { gap: after.gap } : {}),
+      ...(stopped ? { stopped } : {}),
     };
   } finally {
     cdp.close();
     // Wait for Chrome to exit before removing its profile; keep-alive
     // connections from the page would otherwise hold the server (and Node) open.
-    const exited = new Promise((resolve) => chrome.process.once('exit', resolve));
-    chrome.process.kill();
-    if (!(await Promise.race([exited.then(() => true), delay(5000).then(() => false)]))) {
-      chrome.process.kill('SIGKILL');
-      await exited;
-    }
+    await chrome.stop();
     web.server.closeAllConnections();
     web.server.close();
     await rm(chrome.profile, { recursive: true, force: true });
   }
+}
+
+function summarizeLateness(
+  produced: { at: number; ticks: number }[],
+  period: number,
+): NonNullable<MeasureResult['lateness']> {
+  const offsets = produced.map((frame) => frame.at - frame.ticks / 93750);
+  let start = 0,
+    hitches = 0;
+  const lateness = offsets.map((offset, n) => {
+    let best = offset;
+    for (let back = n - 1; back >= Math.max(start, n - 50); back--) {
+      best = Math.min(best, offsets[back]!);
+    }
+    if (offset - best > 120) {
+      // Matches the player's maximum lag (web/worker.ts): pacing restarts.
+      hitches++;
+      start = n;
+    }
+    return offset - best;
+  });
+  const sorted = [...lateness].sort((a, b) => a - b),
+    round = (value: number) => Math.round(value * 10) / 10;
+  return {
+    p50: round(percentile(sorted, 0.5)),
+    p95: round(percentile(sorted, 0.95)),
+    p99: round(percentile(sorted, 0.99)),
+    max: round(sorted[sorted.length - 1] ?? 0),
+    overPeriod: lateness.filter((value) => value > period).length,
+    hitches,
+  };
+}
+
+export interface LatencySummary {
+  p50: number;
+  p95: number;
+  max: number;
+}
+
+function latencySummary(values: number[]): LatencySummary {
+  const sorted = [...values].sort((a, b) => a - b),
+    round = (value: number) => Math.round(value * 10) / 10;
+  return {
+    p50: round(percentile(sorted, 0.5)),
+    p95: round(percentile(sorted, 0.95)),
+    max: round(sorted[sorted.length - 1] ?? 0),
+  };
+}
+
+function summarizeLatency(
+  sent: number,
+  inputs: Snapshot['inputs'],
+): NonNullable<MeasureResult['latency']> {
+  const done = inputs.filter((mark) => mark.presented !== undefined) as Required<
+    Snapshot['inputs'][number]
+  >[];
+  return {
+    sent,
+    presented: done.length,
+    total: latencySummary(done.map((m) => m.presented - m.pressed)),
+    toWorker: latencySummary(done.map((m) => m.received - m.pressed)),
+    toFrame: latencySummary(done.map((m) => m.produced - m.received)),
+    toDrawn: latencySummary(done.map((m) => m.drawn - m.produced)),
+    toScreen: latencySummary(done.map((m) => m.presented - m.drawn)),
+  };
 }
 
 /** One readable line per frame stream. */
@@ -360,9 +716,22 @@ export function describeMeasurement(result: MeasureResult): string {
   return [
     `${result.game} · ${result.browser}${result.headless ? ' (headless)' : ''} · ${result.window.seconds.toFixed(1)} s after ${result.window.warmup} s warm-up`,
     line('produced', result.produced),
+    ...(result.lateness
+      ? [
+          `lateness   p50 ${result.lateness.p50} ms  p95 ${result.lateness.p95}  p99 ${result.lateness.p99}  max ${result.lateness.max}  over one period ${result.lateness.overPeriod}  hitches ${result.lateness.hitches}`,
+        ]
+      : []),
     line('drawn', result.drawn),
     line('presented', result.presented),
-    `guest speed ${result.guestSpeed}× · machine worker busy ${(result.machineBusy * 100).toFixed(0)}% · audio ${result.audio.seconds} s queued, ${result.audio.underruns} underruns, ${result.audio.overruns} overruns${result.audio.active ? '' : ' (inactive)'}`,
-    `progress: ${result.progress.polls} polls, FullSync ${result.progress.fullSyncs}${result.gap ? ` · stopped: ${result.gap}` : ''}${result.pageErrors.length ? ` · ${result.pageErrors.length} page errors` : ''}`,
+    `guest speed ${result.guestSpeed}× · machine worker busy ${(result.machineBusy * 100).toFixed(0)}%, waiting for RDP ${(result.machineStalled * 100).toFixed(0)}% · RDP worker busy ${(result.rdpBusy * 100).toFixed(0)}% · audio ${result.audio.seconds} s queued, ${result.audio.underruns} underruns, ${result.audio.overruns} overruns${result.audio.active ? '' : ' (inactive)'}`,
+    `progress: ${result.progress.polls} polls, FullSync ${result.progress.fullSyncs}${result.gap ? ` · recovery stop: ${result.gap}` : ''}${result.pageErrors.length ? ` · ${result.pageErrors.length} page errors` : ''}`,
+    ...(result.latency
+      ? [
+          `input latency (${result.latency.presented}/${result.latency.sent} key presses on screen): p50 ${result.latency.total.p50} ms, p95 ${result.latency.total.p95}, max ${result.latency.total.max}`,
+          `  stages p50: to worker ${result.latency.toWorker.p50} · to finished frame ${result.latency.toFrame.p50} · drawn ${result.latency.toDrawn.p50} · on screen ${result.latency.toScreen.p50}`,
+        ]
+      : []),
+    ...(result.stopped ? [`ended early: ${result.stopped}`] : []),
+    ...result.pageErrors.map((error) => `page error: ${error}`),
   ].join('\n');
 }

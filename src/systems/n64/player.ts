@@ -174,7 +174,10 @@ export class N64Player {
           }
         }
         if ((this.idleAddresses && !this.idleAddresses.has(s.cpu.pc)) || !s.advanceIdle()) {
-          if (!this.blocks || !s.runBlock(this.blocks, this.blockWords, this.blockRam)) {
+          if (
+            !this.blocks ||
+            !s.runBlocks(this.blocks, this.blockWords, this.blockRam, this.idleAddresses, 256)
+          ) {
             s.step(this.cpu);
           }
         }

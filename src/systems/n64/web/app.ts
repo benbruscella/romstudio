@@ -5,6 +5,7 @@ import type { DeskRun, DeskState, DeskStepKind, DeskTarget } from '../../../web/
 import type {
   N64DeskRequest,
   N64ExecutionTier,
+  N64InputMark,
   N64WorkerRequest,
   N64WorkerReply,
   N64WebTitle,
@@ -128,17 +129,70 @@ function startSound(): void {
 // animation frame, so the canvas changes in step with the display.
 // `?present=immediate` draws on arrival instead, for comparison runs.
 const search = new URLSearchParams(location.search);
-const presentImmediately = search.get('present') === 'immediate';
+const presentImmediately = search.get('present') === 'immediate',
+  presentNewest = search.get('present') === 'raf';
 let pendingPixels: Uint8Array | undefined;
+/** Paced presentation (the default): a picture with guest time t is shown on
+ * the first animation frame at or after t + offset. The offset follows the
+ * latest-arriving picture of the last two seconds, so pictures produced or
+ * drawn unevenly are shown evenly, but it never exceeds the earliest by more
+ * than one game frame: the added latency is bounded by one period. */
+const paced = {
+  queue: [] as { pixels: Uint8Array; due: number; marks: N64InputMark[] }[],
+  window: [] as number[],
+  period: 40,
+};
+function arrive(pixels: Uint8Array, frameTicks: number, marks: N64InputMark[]): void {
+  const guest = frameTicks / 93750,
+    needed = performance.now() - guest,
+    w = paced.window;
+  // A load, pause or reset moves the guest clock against the wall clock:
+  // start again from this picture rather than waiting or rushing.
+  if (w.length && Math.abs(needed - Math.min(...w)) > 500) {
+    w.length = 0;
+    for (const frame of paced.queue.splice(0)) {
+      pendingMarks.push(...frame.marks);
+    }
+  }
+  w.push(needed);
+  if (w.length > 50) {
+    w.shift();
+  }
+  const floor = Math.min(...w),
+    offset = Math.min(Math.max(...w), floor + paced.period);
+  paced.queue.push({ pixels, due: guest + offset, marks });
+}
+function presentDue(): void {
+  const now = performance.now();
+  let chosen: (typeof paced.queue)[number] | undefined;
+  while (paced.queue.length && paced.queue[0]!.due <= now + 4) {
+    // Pictures overtaken before their turn are skipped; their marks go on.
+    if (chosen) {
+      pendingMarks.push(...chosen.marks);
+    }
+    chosen = paced.queue.shift()!;
+  }
+  if (chosen) {
+    pendingMarks.push(...chosen.marks);
+    present(chosen.pixels);
+  }
+}
+// Measured key presses travelling with the next picture to be presented.
+let pendingMarks: N64InputMark[] = [];
+// Epoch time of the key event being forwarded, while measuring.
+let keyMark: number | undefined;
 // Measurement (`?measure`): timestamps in epoch milliseconds, read by
 // `roms measure` through window.romStudioMeasure.
 const measure = search.has('measure')
   ? {
-      produced: [] as { at: number; ticks: number }[],
+      produced: [] as { at: number; ticks: number; polls: number }[],
       drawn: [] as number[],
       arrived: [] as number[],
       presented: [] as number[],
+      inputs: [] as N64InputMark[],
       busy: 0,
+      rdpBusy: 0,
+      stalled: 0,
       started: 0,
       last: { polls: 0, ticks: 0, fullSyncs: 0, highLevelTasks: 0 },
       gap: undefined as string | undefined,
@@ -152,7 +206,12 @@ if (measure) {
 }
 function present(pixels: Uint8Array): void {
   draw(pixels);
-  measure?.presented.push(epoch());
+  if (measure) {
+    const at = epoch();
+    measure.presented.push(at);
+    measure.inputs.push(...pendingMarks.map((mark) => ({ ...mark, presented: at })));
+    pendingMarks = [];
+  }
 }
 function draw(pixels: Uint8Array): void {
   context!.putImageData(
@@ -243,7 +302,12 @@ function input(): void {
       }
     }
   }
-  post({ type: 'input', input: { pressed: [...keys], stickX, stickY } });
+  post({
+    type: 'input',
+    input: { pressed: [...keys], stickX, stickY },
+    ...(keyMark !== undefined ? { mark: keyMark } : {}),
+  });
+  keyMark = undefined;
 }
 play.addEventListener('click', () => {
   audio.stop();
@@ -295,6 +359,9 @@ for (const type of ['keydown', 'keyup'] as const) {
     if (event.target instanceof Element && event.target.closest('input,textarea,select')) {
       return;
     }
+    if (measure && type === 'keydown' && !event.repeat) {
+      keyMark = performance.timeOrigin + event.timeStamp;
+    }
     if (key(browserKey(event), type === 'keydown', event.repeat)) {
       event.preventDefault();
     }
@@ -342,6 +409,7 @@ function animate(): void {
     present(pendingPixels);
     pendingPixels = undefined;
   }
+  presentDue();
   requestAnimationFrame(animate);
 }
 
@@ -459,18 +527,27 @@ async function start(): Promise<void> {
         desk.ready();
       }
     } else {
+      const marks = message.timing?.marks ?? [];
       if (message.pixels) {
         measure?.arrived.push(epoch());
         if (presentImmediately) {
+          pendingMarks.push(...marks);
           present(message.pixels);
-        } else {
+        } else if (presentNewest || message.frameTicks === undefined) {
+          pendingMarks.push(...marks);
           pendingPixels = message.pixels;
+        } else {
+          arrive(message.pixels, message.frameTicks, marks);
         }
+      } else {
+        pendingMarks.push(...marks);
       }
       if (measure && message.timing) {
         measure.produced.push(...message.timing.produced);
         measure.drawn.push(...message.timing.drawn);
         measure.busy += message.timing.busy;
+        measure.rdpBusy += message.timing.rdpBusy;
+        measure.stalled += message.timing.stalled;
         measure.started ||= epoch();
         measure.last = {
           polls: message.polls,
@@ -502,7 +579,14 @@ async function start(): Promise<void> {
   const tier: N64ExecutionTier =
     new URLSearchParams(location.search).get('tier') === 'reference' ? 'reference' : 'play';
   canvas.dataset.tier = tier;
-  post({ type: 'load', base: base.href, tier });
+  // ?rdp=N chooses the number of play tier band workers, for measurement.
+  const rdpWorkers = Number(new URLSearchParams(location.search).get('rdp'));
+  post({
+    type: 'load',
+    base: base.href,
+    tier,
+    ...(rdpWorkers >= 1 && rdpWorkers <= 8 ? { rdpWorkers: Math.floor(rdpWorkers) } : {}),
+  });
   if (measure) {
     const route = (window as unknown as { romStudioRoute?: unknown }).romStudioRoute;
     post({ type: 'measure', ...(Array.isArray(route) ? { route } : {}) });

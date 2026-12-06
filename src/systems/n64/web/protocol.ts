@@ -9,8 +9,9 @@ import type { DeskStepKind } from '../../../web/desk/types.js';
 export type N64ExecutionTier = 'play' | 'reference';
 
 export type N64WorkerRequest =
-  | { type: 'load'; base: string; tier: N64ExecutionTier }
-  | { type: 'input'; input: N64Input }
+  /** `rdpWorkers`: play tier band workers (default chosen from the host). */
+  | { type: 'load'; base: string; tier: N64ExecutionTier; rdpWorkers?: number }
+  | { type: 'input'; input: N64Input; mark?: number }
   | { type: 'play' }
   | { type: 'pause' }
   | { type: 'reset' }
@@ -33,6 +34,8 @@ export type N64WorkerReply =
   | {
       type: 'update';
       pixels?: Uint8Array;
+      /** Play tier: guest ticks when this picture's task was produced. */
+      frameTicks?: number;
       audio: Float32Array;
       polls: number;
       ticks: number;
@@ -55,10 +58,21 @@ export type N64RdpRequest =
       ram: Uint8Array;
       display: ReturnType<N64Display['snapshot']>;
       height: number;
+      /** This worker draws and returns rows [top, bottom) only. */
+      band: { top: number; bottom: number };
     }
-  | { type: 'frame'; generation: number; frame: RdpFrame };
+  | { type: 'frame'; generation: number; frame: RdpFrame; marks?: N64InputMark[] };
 export type N64RdpReply =
-  | { type: 'drawn'; generation: number; pixels?: Uint8Array }
+  | {
+      type: 'drawn';
+      generation: number;
+      /** Rows [top, top + pixels.length / (width * 4)) of the picture. */
+      pixels?: Uint8Array;
+      width?: number;
+      top?: number;
+      busy: number;
+      marks?: N64InputMark[];
+    }
   | { type: 'error'; generation: number; detail: string };
 export interface N64WebTitle {
   id: string;
@@ -71,8 +85,25 @@ export interface N64WebTitle {
 /** Frame timing from the machine worker. `produced`: the guest finished a
  * frame (VI FullSync). `drawn`: a finished picture became available. `busy`:
  * milliseconds spent running the machine since the previous report. */
+/** One measured key press through the play pipeline, as epoch milliseconds:
+ * the page's key event, its arrival in the machine worker, completion of the
+ * first graphics task after a controller poll sampled it, and the RDP worker
+ * finishing that picture. The page adds when it reached the screen. */
+export interface N64InputMark {
+  pressed: number;
+  received: number;
+  produced?: number;
+  drawn?: number;
+  presented?: number;
+}
 export interface N64FrameTiming {
-  produced: { at: number; ticks: number }[];
+  produced: { at: number; ticks: number; polls: number }[];
   drawn: number[];
   busy: number;
+  /** RDP worker milliseconds spent drawing, and machine milliseconds spent
+   * waiting because two tasks were already in flight. */
+  rdpBusy: number;
+  stalled: number;
+  /** Measured key presses whose picture was drawn since the last update. */
+  marks: N64InputMark[];
 }

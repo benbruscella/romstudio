@@ -181,14 +181,46 @@ export class N64System {
     this.advanceDevices(ticks);
     let phase = this.signalPhase + 2 * ticks;
     while (phase >= 3) {
-      phase -= 3;
-      if ((this.memory.signal.status & 1) === 0 && this.signalStep) {
-        this.pendingSignalInstruction = true;
-        this.signalPhase = phase;
-        this.completeSignalInstruction();
+      if ((this.memory.signal.status & 1) !== 0 || !this.signalStep) {
+        // A halted RSP retires nothing: only the phase carries forward.
+        phase %= 3;
+        break;
       }
+      phase -= 3;
+      this.pendingSignalInstruction = true;
+      this.signalPhase = phase;
+      this.completeSignalInstruction();
     }
     this.signalPhase = phase;
+    return true;
+  }
+
+  /** Play tier: run consecutive compiled blocks without returning to the
+   * caller between them. Each block still takes interrupts, advances devices
+   * and catches the RSP up at its boundary exactly as `runBlock` does; the
+   * chain stops at a guarded idle loop (for `advanceIdle`), at a FullSync
+   * (the caller's frame boundary), after `maxTicks`, or where no block runs.
+   * Returns false when no block ran. */
+  runBlocks(
+    blocks: ReadonlyMap<number, Vr4300Block>,
+    words: Int32Array,
+    ram: DataView,
+    idle: ReadonlySet<number> | undefined,
+    maxTicks: number,
+  ): boolean {
+    const start = this.ticks,
+      sync = this.memory.display.fullSyncs;
+    if (!this.runBlock(blocks, words, ram)) {
+      return false;
+    }
+    while (
+      this.ticks - start < maxTicks &&
+      this.memory.display.fullSyncs === sync &&
+      !idle?.has(this.cpu.pc) &&
+      this.runBlock(blocks, words, ram)
+    ) {
+      // Each iteration is one block boundary.
+    }
     return true;
   }
 

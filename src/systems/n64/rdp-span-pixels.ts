@@ -146,13 +146,16 @@ export class PreparedRdpPixels {
       dz = depthEnabled ? Math.max(1, Math.ceil(primitive ? this.primitiveDz : span.dz * 8)) : 1,
       depthMode = (low >>> 10) & 3,
       force = (low & 0x4000) !== 0,
-      destination = (low >>> 8) & 3;
+      destination = (low >>> 8) & 3,
+      badFormat = image.format !== 0 || image.size < 2,
+      // log2(delta Z) is stored in the depth word's low and hidden bits.
+      exponent = Math.min(15, Math.floor(Math.log2(dz)));
     for (let x = left; x < right; x++) {
       let coverage = span.coverage[x]!;
       if (!coverage) {
         continue;
       }
-      if (image.format !== 0 || image.size < 2) {
+      if (badFormat) {
         this.unsupported('rdp-color-format', 'Drawing currently requires RGBA16 or RGBA32 output.');
       }
       const address = rowAddress + x * bytes,
@@ -215,7 +218,7 @@ export class PreparedRdpPixels {
         z = Math.max(0, Math.min(0x3ffff, Math.floor(depth * 8)));
         const packed = ram.getUint16(depthAddress, false);
         oldZ = decodeRdpDepth(packed);
-        const tolerance = Math.max(dz, 2 ** Math.max(0, 6 - (packed >>> 13)));
+        const tolerance = Math.max(dz, 1 << Math.max(0, 6 - (packed >>> 13)));
         const pass =
           oldZ === 0x3ffff ||
           (depthMode === 3
@@ -312,7 +315,6 @@ export class PreparedRdpPixels {
         );
       }
       if (!this.copy && low & 32) {
-        const exponent = Math.min(15, Math.floor(Math.log2(dz)));
         ram.setUint16(depthAddress, encodeRdpDepth(z) | (exponent >>> 2), false);
         hidden[depthAddress >>> 1] = exponent & 3;
       }

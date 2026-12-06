@@ -211,7 +211,24 @@ function pure(instruction: Vr4300Instruction): string | undefined {
   return undefined;
 }
 
+/** ADDI and ADD trap on signed 32-bit overflow. The sum is computed inline
+ * and only an overflow takes the reference lowering, which raises the
+ * exception exactly as the per-instruction path does. */
+function trappingAdd(instruction: Vr4300Instruction, mark: string): string | undefined {
+  const { mnemonic, rs, rt, rd, signedImmediate } = instruction;
+  if (mnemonic !== 'ADDI' && mnemonic !== 'ADD') {
+    return undefined;
+  }
+  const destination = mnemonic === 'ADDI' ? rt : rd,
+    operand = mnemonic === 'ADDI' ? String(signedImmediate) : low(rt);
+  return `{ const t = ${low(rs)} + ${operand}; if (t >= -2147483648 && t <= 2147483647) { ${set32(destination, 't')} } else { ${mark} ${lowerVr4300(instruction)} } }`;
+}
+
 function operation(instruction: Vr4300Instruction, mark: string): string {
+  const add = trappingAdd(instruction, mark);
+  if (add !== undefined) {
+    return add;
+  }
   const inline = pure(instruction);
   if (inline !== undefined) {
     return inline;

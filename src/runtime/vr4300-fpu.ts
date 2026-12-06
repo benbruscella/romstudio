@@ -32,6 +32,27 @@ const singleConditions = new Map(
     'NGT',
   ].map((name, index) => [`C.${name}.S`, index]),
 );
+const doubleConditions = new Map(
+  [...singleConditions].map(([name, index]) => [name.replace(/\.S$/, '.D'), index]),
+);
+/** Smallest normal binary64 magnitude. */
+const minimumNormal = 2 ** -1022;
+/** Operands at or below this magnitude can be split for Dekker's exact
+ * product without overflowing (2^27 + 1 times the operand). */
+const splitLimit = 2 ** 995;
+const normalOrZeroDouble = (value: number) =>
+  value === 0 || (Number.isFinite(value) && Math.abs(value) >= minimumNormal);
+/** The rounding error of a * b, exactly, when neither the product nor the
+ * partial products leave the normal range (Dekker's TwoProduct). */
+function productError(a: number, b: number, product: number): number {
+  const ca = 134217729 * a,
+    ah = ca - (ca - a),
+    al = a - ah,
+    cb = 134217729 * b,
+    bh = cb - (cb - b),
+    bl = b - bh;
+  return ah * bh - product + ah * bl + al * bh + al * bl;
+}
 const integerModes = new Map<string, FloatRounding>([
   ['ROUND.W.S', 0],
   ['TRUNC.W.S', 1],
@@ -58,7 +79,9 @@ export class Vr4300Fpu {
   private readonly words = registerWords(this.registers);
   private readonly single = new Float32Array(1);
   private readonly singleBits = new Uint32Array(this.single.buffer);
-  readonly executionStats = { nativeSingle: 0, exact: 0 };
+  /** Doubleword registers as binary64, for the guarded native path. */
+  private readonly doubles = new Float64Array(this.registers.buffer);
+  readonly executionStats = { nativeSingle: 0, nativeDouble: 0, exact: 0 };
   control = 0;
 
   constructor(
@@ -199,6 +222,13 @@ export class Vr4300Fpu {
       this.fastSingle(instruction, destination, left, right)
     ) {
       this.executionStats.nativeSingle++;
+      return;
+    }
+    if (
+      this.options.nativeSingle !== false &&
+      this.fastDouble(instruction, destination, left, right)
+    ) {
+      this.executionStats.nativeDouble++;
       return;
     }
     this.executionStats.exact++;
@@ -346,6 +376,119 @@ export class Vr4300Fpu {
     const bits = this.singleBits[0]!;
     this.flags(value === rounded ? 0 : 1);
     this.setWord(destination, bits);
+    return true;
+  }
+
+  /**
+   * Native binary64 for the VR4300's default round-to-nearest-even mode,
+   * which host doubles share. Results are exact IEEE results; the Inexact
+   * flag comes from error-free transformations (TwoSum, TwoProduct), so FCSR
+   * matches the exact path. Denormal, infinite or NaN operands and results,
+   * other rounding modes and division by zero return false for the exact path.
+   */
+  private fastDouble(
+    instruction: string,
+    destination: number,
+    left: number,
+    right: number,
+  ): boolean {
+    if (instruction === 'MOV.D') {
+      this.registers[this.doubleIndex(destination)] = this.registers[this.doubleIndex(left)]!;
+      return true; // MOV preserves FCSR, including pending cause bits.
+    }
+    if (instruction === 'CVT.D.W') {
+      this.flags(0);
+      this.doubles[this.doubleIndex(destination)] = this.word(left) | 0;
+      return true;
+    }
+    if (instruction === 'CVT.D.S') {
+      const word = this.word(left);
+      if (!normalOrZero(word)) {
+        return false;
+      }
+      this.singleBits[0] = word;
+      this.flags(0);
+      this.doubles[this.doubleIndex(destination)] = this.single[0]!;
+      return true;
+    }
+    if (!instruction.endsWith('.D') || instruction.startsWith('CVT.D')) {
+      return false;
+    }
+    const a = this.doubles[this.doubleIndex(left)]!;
+    if (!normalOrZeroDouble(a)) {
+      return false;
+    }
+    if (instruction === 'NEG.D' || instruction === 'ABS.D') {
+      this.flags(0);
+      this.doubles[this.doubleIndex(destination)] = instruction === 'NEG.D' ? -a : Math.abs(a);
+      return true;
+    }
+    if (instruction === 'CVT.S.D') {
+      return !(this.control & 3) && this.nearestSingle(destination, a);
+    }
+    const condition = doubleConditions.get(instruction);
+    const arithmetic =
+      instruction === 'ADD.D' ||
+      instruction === 'SUB.D' ||
+      instruction === 'MUL.D' ||
+      instruction === 'DIV.D';
+    if (condition === undefined && !arithmetic) {
+      return false;
+    }
+    const b = this.doubles[this.doubleIndex(right)]!;
+    if (!normalOrZeroDouble(b)) {
+      return false;
+    }
+    if (condition !== undefined) {
+      const result = !!((condition & 4 && a < b) || (condition & 2 && a === b));
+      this.flags(0);
+      this.control = result ? this.control | 0x800000 : this.control & ~0x800000;
+      return true;
+    }
+    if (this.control & 3) {
+      return false;
+    }
+    let result: number, exact: boolean;
+    if (instruction === 'MUL.D' || instruction === 'DIV.D') {
+      if (Math.abs(a) > splitLimit || Math.abs(b) > splitLimit) {
+        return false;
+      }
+      if (instruction === 'MUL.D') {
+        result = a * b;
+        if (result === 0 && a !== 0 && b !== 0) {
+          return false; // Underflow to zero.
+        }
+        exact = result === 0 || productError(a, b, result) === 0;
+      } else {
+        // The remainder check multiplies result * b back, near a's magnitude.
+        if (b === 0 || (a !== 0 && Math.abs(a) < 2 ** -967)) {
+          return false;
+        }
+        result = a / b;
+        if ((result === 0 && a !== 0) || Math.abs(result) > splitLimit) {
+          return false; // Underflow to zero, or a quotient too large to split.
+        }
+        // The remainder a - result * b is exact: result * b = p + e exactly,
+        // and a - p is exact because p is within a factor of two of a.
+        const p = result * b;
+        exact = result === 0 || a - p === productError(result, b, p);
+      }
+      // TwoProduct's partial products stay exact while the product's lowest
+      // possible bit (|a·b|·2^-104) is representable: |a·b| ≥ 2^-970.
+      if (result !== 0 && Math.abs(result) < 2 ** -968) {
+        return false;
+      }
+    } else {
+      const signedB = instruction === 'SUB.D' ? -b : b;
+      result = a + signedB;
+      const approximateB = result - a;
+      exact = a - (result - approximateB) + (signedB - approximateB) === 0;
+    }
+    if (!normalOrZeroDouble(result)) {
+      return false;
+    }
+    this.flags(exact ? 0 : 1);
+    this.doubles[this.doubleIndex(destination)] = result;
     return true;
   }
 

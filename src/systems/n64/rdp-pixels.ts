@@ -24,7 +24,7 @@ export function rdpPerspectiveCoordinate(coordinate: number, w: number): number 
  * The low two visible bits and two hidden RDRAM bits store log2(delta Z). */
 export function decodeRdpDepth(packed: number): number {
   const exponent = packed >>> 13;
-  return zBases[exponent]! + ((packed >>> 2) & 2047) * 2 ** zShifts[exponent]!;
+  return zBases[exponent]! + (((packed >>> 2) & 2047) << zShifts[exponent]!);
 }
 export function encodeRdpDepth(z: number): number {
   z = Math.max(0, Math.min(0x3ffff, Math.floor(z)));
@@ -32,7 +32,7 @@ export function encodeRdpDepth(z: number): number {
   while (exponent < 7 && z >= zBases[exponent + 1]!) {
     exponent++;
   }
-  return ((exponent << 11) | Math.floor((z - zBases[exponent]!) / 2 ** zShifts[exponent]!)) << 2;
+  return ((exponent << 11) | ((z - zBases[exponent]!) >> zShifts[exponent]!)) << 2;
 }
 
 export interface RdpPixelState {

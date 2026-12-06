@@ -38,6 +38,7 @@ export class N64Display {
   }[] = [];
   readonly commands: { address: number; high: number; low: number }[] = [];
   readonly fills: {
+    format: number;
     address: number;
     width: number;
     size: number;
@@ -49,6 +50,12 @@ export class N64Display {
   }[] = [];
   colorImage = { format: 0, size: 0, width: 1, address: 0 };
   scissor = { left: 0, top: 0, right: 0, bottom: 0 };
+  /** Play tier band workers: this display draws only rows in [top, bottom).
+   * Every RDP operation reads and writes only its own pixel, so bands drawn
+   * separately and joined by row equal one full drawing. */
+  private band = { top: 0, bottom: Infinity };
+  /** The guest scissor intersected with the band; all drawing uses this. */
+  private clip = { left: 0, top: 0, right: 0, bottom: 0 };
   modeHigh = 0;
   modeLow = 0;
   fillColor = 0;
@@ -211,6 +218,7 @@ export class N64Display {
           right: (low >>> 14) & 1023,
           bottom: (low >>> 2) & 1023,
         };
+        this.updateClip();
         break;
       case 0x3f:
         this.colorImage = {
@@ -282,11 +290,11 @@ export class N64Display {
     span.textured = true;
     span.depth = false;
     span.dz = 0;
-    span.left = Math.max(this.scissor.left, Math.ceil(left));
-    span.right = Math.min(this.colorImage.width, this.scissor.right, Math.ceil(right));
+    span.left = Math.max(this.clip.left, Math.ceil(left));
+    span.right = Math.min(this.colorImage.width, this.clip.right, Math.ceil(right));
     for (
-      let y = Math.max(this.scissor.top, Math.ceil(top));
-      y < Math.min(this.scissor.bottom, Math.ceil(bottom));
+      let y = Math.max(this.clip.top, Math.ceil(top));
+      y < Math.min(this.clip.bottom, Math.ceil(bottom));
       y++
     ) {
       span.y = y;
@@ -337,7 +345,7 @@ export class N64Display {
     const writer = this.pixels.prepare(this, triangle.tile);
     const fragments = rasterizeRdpSpans(
       triangle,
-      this.scissor,
+      this.clip,
       this.colorImage.width,
       (this.modeLow & 8) !== 0,
       this.span,
@@ -357,7 +365,7 @@ export class N64Display {
       this.gap('rdp-fill-cycle', 'Only integer rectangles in fill cycle are implemented.');
     }
     const image = this.colorImage,
-      scissor = this.scissor;
+      scissor = this.clip;
     if (image.format !== 0 || image.size < 2) {
       this.gap('rdp-color-format', 'Fill output currently requires RGBA16 or RGBA32.');
     }
@@ -376,30 +384,57 @@ export class N64Display {
     ) {
       this.gap('rdp-framebuffer', 'The fill rectangle exceeds or misaligns its RDRAM color image.');
     }
+    // Fill words alternate halves of the 32-bit fill color in 16-bit images.
+    // Hidden coverage bits follow each written word's low bit.
+    const ram = this.ramView,
+      hidden = this.pixels.hidden,
+      color = this.fillColor,
+      even = color >>> 16,
+      odd = color & 65535,
+      evenHidden = even & 1 ? 3 : 0,
+      oddHidden = odd & 1 ? 3 : 0,
+      wideHidden = color & 1 ? 3 : 0;
     for (let y = top; y < bottom; y++) {
+      const row = image.address + y * image.width * bytes;
       for (let x = left; x < right; x++) {
-        const address = image.address + (y * image.width + x) * bytes;
+        const address = row + x * bytes;
         if (bytes === 2) {
-          this.ramView.setUint16(
-            address,
-            address & 2 ? this.fillColor & 65535 : this.fillColor >>> 16,
-            false,
-          );
+          const second = (address & 2) !== 0;
+          ram.setUint16(address, second ? odd : even, false);
+          hidden[address >>> 1] = second ? oddHidden : evenHidden;
         } else {
-          this.ramView.setUint32(address, this.fillColor, false);
+          ram.setUint32(address, color, false);
+          hidden[address >>> 1] = wideHidden;
+          hidden[(address >>> 1) + 1] = wideHidden;
         }
-        this.pixels.fillHidden(
-          address,
-          bytes,
-          bytes === 2
-            ? address & 2
-              ? this.fillColor & 65535
-              : this.fillColor >>> 16
-            : this.fillColor,
-        );
       }
     }
-    this.fills.push({ ...image, left, top, right, bottom, color: this.fillColor });
+    this.fills.push({
+      format: image.format,
+      size: image.size,
+      width: image.width,
+      address: image.address,
+      left,
+      top,
+      right,
+      bottom,
+      color,
+    });
+  }
+
+  /** Play tier: restrict drawing to rows [top, bottom). */
+  setBand(top: number, bottom: number): void {
+    this.band = { top, bottom };
+    this.updateClip();
+  }
+
+  private updateClip(): void {
+    this.clip = {
+      left: this.scissor.left,
+      top: Math.max(this.scissor.top, this.band.top),
+      right: this.scissor.right,
+      bottom: Math.min(this.scissor.bottom, this.band.bottom),
+    };
   }
 
   snapshot() {
@@ -441,6 +476,7 @@ export class N64Display {
     }
     this.colorImage = { ...state.colorImage };
     this.scissor = { ...state.scissor };
+    this.updateClip();
     this.modeHigh = state.modeHigh;
     this.modeLow = state.modeLow;
     this.fillColor = state.fillColor;

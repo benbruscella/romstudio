@@ -1,3 +1,8 @@
+/** CP0 registers 0–6, 8–16, 18–20 and 26–30, one bit each. */
+const implementedRegisters = [
+  0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 26, 27, 28, 29, 30,
+].reduce((mask, index) => (mask | (1 << index)) >>> 0, 0);
+
 /** VR4300 system-control state. Cache timing and asynchronous interrupts are
  * supplied by the machine backend; these registers do not invent elapsed time. */
 export class Vr4300Control {
@@ -11,11 +16,7 @@ export class Vr4300Control {
   }
 
   read(index: number): number {
-    if (
-      ![
-        0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 26, 27, 28, 29, 30,
-      ].includes(index)
-    ) {
+    if (index < 0 || index > 31 || ((implementedRegisters >>> index) & 1) === 0) {
       this.unsupported(`CP0 register ${index} is not implemented.`);
     }
     return this.registers[index]!;

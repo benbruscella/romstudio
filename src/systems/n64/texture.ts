@@ -308,8 +308,10 @@ export class N64Texture {
       limitT = Math.max(0, (tile.th - tile.tl) >> 2),
       scaleS = 2 ** (tile.shiftS <= 10 ? -tile.shiftS : 16 - tile.shiftS),
       scaleT = 2 ** (tile.shiftT <= 10 ? -tile.shiftT : 16 - tile.shiftT);
-    const address = (x: number, y: number) =>
-      ((tile.tmem + y * tile.line) * 8 + Math.floor((x * bits) / 8)) ^ ((y & 1) * 4);
+    const tmem = tile.tmem,
+      line = tile.line,
+      address = (x: number, y: number) =>
+        ((tmem + y * line) * 8 + Math.floor((x * bits) / 8)) ^ ((y & 1) * 4);
     let fetch: (x: number, y: number) => number;
     if (tile.format === 0 && tile.size === 2) {
       fetch = (x, y) => {
@@ -358,39 +360,41 @@ export class N64Texture {
           `Texture format ${tile.format}, size ${tile.size} is not implemented.`,
         );
     }
+    const sl = tile.sl * 8,
+      tl = tile.tl * 8,
+      floorS = tile.shiftS <= 10,
+      floorT = tile.shiftT <= 10,
+      maskS = tile.maskS,
+      maskT = tile.maskT,
+      mirrorS = tile.mirrorS,
+      mirrorT = tile.mirrorT,
+      clampS = tile.clampS,
+      clampT = tile.clampT;
     if (!filtered) {
       return (s, t) => {
-        const ss = tile.shiftS <= 10 ? Math.floor(s * scaleS) : s * scaleS,
-          tt = tile.shiftT <= 10 ? Math.floor(t * scaleT) : t * scaleT;
+        const ss = floorS ? Math.floor(s * scaleS) : s * scaleS,
+          tt = floorT ? Math.floor(t * scaleT) : t * scaleT;
         return fetch(
-          tileCoordinate(
-            Math.floor((ss - tile.sl * 8) / 32),
-            limitS,
-            tile.maskS,
-            tile.mirrorS,
-            tile.clampS,
-          ),
-          tileCoordinate(
-            Math.floor((tt - tile.tl * 8) / 32),
-            limitT,
-            tile.maskT,
-            tile.mirrorT,
-            tile.clampT,
-          ),
+          tileCoordinate(Math.floor((ss - sl) / 32), limitS, maskS, mirrorS, clampS),
+          tileCoordinate(Math.floor((tt - tl) / 32), limitT, maskT, mirrorT, clampT),
         );
       };
     }
-    return (s, t) => {
-      const ss = (tile.shiftS <= 10 ? Math.floor(s * scaleS) : s * scaleS) - tile.sl * 8,
-        tt = (tile.shiftT <= 10 ? Math.floor(t * scaleT) : t * scaleT) - tile.tl * 8,
-        fx = ((ss % 32) + 32) % 32,
-        fy = ((tt % 32) + 32) % 32,
+    // Coordinates are integers here: callers floor S and T, and a shift above
+    // ten scales by a whole power of two. The three-tap weights sum to at most
+    // 32, so each channel is a convex combination of bytes and the integer
+    // form floor((32a + (b-a)wb + (c-a)wc + 16) / 32) never leaves 0..255.
+    const generic = (s: number, t: number): number => {
+      const ss = (floorS ? Math.floor(s * scaleS) : s * scaleS) - sl,
+        tt = (floorT ? Math.floor(t * scaleT) : t * scaleT) - tl,
         x = Math.floor(ss / 32),
         y = Math.floor(tt / 32),
-        x0 = tileCoordinate(x, limitS, tile.maskS, tile.mirrorS, tile.clampS),
-        x1 = tileCoordinate(x + 1, limitS, tile.maskS, tile.mirrorS, tile.clampS),
-        y0 = tileCoordinate(y, limitT, tile.maskT, tile.mirrorT, tile.clampT),
-        y1 = tileCoordinate(y + 1, limitT, tile.maskT, tile.mirrorT, tile.clampT),
+        fx = ss - x * 32,
+        fy = tt - y * 32,
+        x0 = tileCoordinate(x, limitS, maskS, mirrorS, clampS),
+        x1 = tileCoordinate(x + 1, limitS, maskS, mirrorS, clampS),
+        y0 = tileCoordinate(y, limitT, maskT, mirrorT, clampT),
+        y1 = tileCoordinate(y + 1, limitT, maskT, mirrorT, clampT),
         lower = fx + fy < 32,
         a = fetch(lower ? x0 : x1, lower ? y0 : y1),
         b = fetch(x1, y0),
@@ -400,18 +404,117 @@ export class N64Texture {
       let packed = 0;
       for (let shift = 24; shift >= 0; shift -= 8) {
         const base = (a >>> shift) & 255;
-        const value = Math.max(
-          0,
-          Math.min(
-            255,
-            Math.floor(
-              base +
-                ((((b >>> shift) & 255) - base) * wb + (((c >>> shift) & 255) - base) * wc + 16) /
-                  32,
-            ),
-          ),
-        );
-        packed |= value << shift;
+        packed |=
+          ((base * 32 +
+            (((b >>> shift) & 255) - base) * wb +
+            (((c >>> shift) & 255) - base) * wc +
+            16) >>
+            5) <<
+          shift;
+      }
+      return packed;
+    };
+    if (tile.format === 0 && tile.size === 2) {
+      return this.prepareFilteredRgba16(tile, scaleS, scaleT, limitS, limitT, generic);
+    }
+    return generic;
+  }
+
+  /** The common filtered case, RGBA16, as one function: the coordinate wrap
+   * and the three TMEM fetches are inlined. Same arithmetic as the generic
+   * sampler; nonfinite coordinates take the generic path. */
+  private prepareFilteredRgba16(
+    tile: N64Tile,
+    scaleS: number,
+    scaleT: number,
+    limitS: number,
+    limitT: number,
+    generic: (s: number, t: number) => number,
+  ): (s: number, t: number) => number {
+    const bytes = this.bytes,
+      tmem = tile.tmem,
+      line = tile.line,
+      sl = tile.sl * 8,
+      tl = tile.tl * 8,
+      floorS = tile.shiftS <= 10,
+      floorT = tile.shiftT <= 10,
+      maskS = tile.maskS,
+      maskT = tile.maskT,
+      mirrorS = tile.mirrorS,
+      mirrorT = tile.mirrorT,
+      boundS = tile.clampS || maskS === 0,
+      boundT = tile.clampT || maskT === 0,
+      widthS = 1 << maskS,
+      widthT = 1 << maskT,
+      periodS = (mirrorS ? widthS * 2 : widthS) - 1,
+      periodT = (mirrorT ? widthT * 2 : widthT) - 1;
+    const wrapS = (value: number) => {
+      if (boundS) {
+        value = Math.max(0, Math.min(limitS, value));
+      }
+      if (maskS) {
+        value &= periodS;
+        if (mirrorS && value >= widthS) {
+          value = periodS - value;
+        }
+      }
+      return value;
+    };
+    const wrapT = (value: number) => {
+      if (boundT) {
+        value = Math.max(0, Math.min(limitT, value));
+      }
+      if (maskT) {
+        value &= periodT;
+        if (mirrorT && value >= widthT) {
+          value = periodT - value;
+        }
+      }
+      return value;
+    };
+    const texel = (x: number, y: number) => {
+      const a = ((tmem + y * line) * 8 + x * 2) ^ ((y & 1) * 4),
+        half = (bytes[a & 4095]! << 8) | bytes[(a + 1) & 4095]!,
+        r = half >>> 11,
+        g = (half >>> 6) & 31,
+        b = (half >>> 1) & 31;
+      return (
+        (((r << 3) | (r >>> 2)) << 24) |
+        (((g << 3) | (g >>> 2)) << 16) |
+        (((b << 3) | (b >>> 2)) << 8) |
+        ((half & 1) * 255)
+      );
+    };
+    return (s, t) => {
+      const ss = (floorS ? Math.floor(s * scaleS) : s * scaleS) - sl,
+        tt = (floorT ? Math.floor(t * scaleT) : t * scaleT) - tl;
+      if (!Number.isFinite(ss) || !Number.isFinite(tt)) {
+        return generic(s, t);
+      }
+      const x = Math.floor(ss / 32),
+        y = Math.floor(tt / 32),
+        fx = ss - x * 32,
+        fy = tt - y * 32,
+        x0 = wrapS(x),
+        x1 = wrapS(x + 1),
+        y0 = wrapT(y),
+        y1 = wrapT(y + 1),
+        lower = fx + fy < 32,
+        a = texel(lower ? x0 : x1, lower ? y0 : y1),
+        b = texel(x1, y0),
+        c = texel(x0, y1),
+        wb = lower ? fx : 32 - fy,
+        wc = lower ? fy : 32 - fx;
+      let packed = 0;
+      for (let shift = 24; shift >= 0; shift -= 8) {
+        const base = (a >>> shift) & 255;
+        packed |=
+          ((base * 32 +
+            (((b >>> shift) & 255) - base) * wb +
+            (((c >>> shift) & 255) - base) * wc +
+            16) >>
+            5) <<
+          shift;
       }
       return packed;
     };

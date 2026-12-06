@@ -13,3 +13,4 @@ firmware/
 .DS_Store
 .playwright-mcp/
 .claude/worktrees/
+tmp

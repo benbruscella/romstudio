@@ -10,6 +10,7 @@ import type {
   N64DeskRequest,
   N64ExecutionTier,
   N64FrameTiming,
+  N64InputMark,
   N64RdpReply,
   N64RdpRequest,
   N64WorkerRequest,
@@ -44,7 +45,18 @@ let previousFrame = 0,
 // to replay from the launch checkpoint (applied again on reset).
 let measuring = false,
   route: N64RouteEvent[] | undefined;
-let timing: N64FrameTiming = { produced: [], drawn: [], busy: 0 };
+let timing: N64FrameTiming = {
+  produced: [],
+  drawn: [],
+  busy: 0,
+  rdpBusy: 0,
+  stalled: 0,
+  marks: [],
+};
+// Measured key presses not yet sampled by a controller poll, with the poll
+// count when they arrived.
+let waiting: { mark: N64InputMark; polls: number }[] = [];
+let stalledSince = 0;
 const stamp = () => performance.timeOrigin + performance.now();
 // ROM Desk: the active tier, and whether Desk holds the machine.
 let tier: N64ExecutionTier = 'reference',
@@ -52,10 +64,37 @@ let tier: N64ExecutionTier = 'reference',
   deskInterrupted = false;
 // Play tier: a parallel worker draws streamed graphics tasks. At most two
 // tasks may wait for drawing, which keeps machine time tied to real frames.
-let rdp: Worker | undefined,
+// Each task goes to every band worker; a task is drawn when all bands reply.
+let rdp: Worker[] = [],
+  rdpWorkers = 0,
   generation = 0,
   inFlight = 0;
 const maxInFlight = 2;
+interface PendingDraw {
+  remaining: number;
+  /** Guest ticks when the task was produced: the picture's place in time. */
+  ticks: number;
+  busy: number;
+  pixels?: Uint8Array;
+  marks?: N64InputMark[];
+}
+// Tasks sent and not yet finished, oldest first; replies counted per worker
+// since the generation began, and tasks finished since then.
+let pending: PendingDraw[] = [],
+  replies: number[] = [],
+  finishedTasks = 0;
+/** Forget tasks queued for the previous generation. */
+function clearDrawing(): void {
+  inFlight = 0;
+  pending = [];
+  replies = rdp.map(() => 0);
+  finishedTasks = 0;
+}
+/** Band workers: leave the machine worker and the page a core each. */
+function defaultRdpWorkers(): number {
+  const cores = navigator.hardwareConcurrency || 4;
+  return Math.max(1, Math.min(4, cores - 3));
+}
 // Yield between bounded chunks without the accumulating delay of nested
 // timers. Input and pause remain worker messages; guest clocks are unchanged.
 const work = new MessageChannel();
@@ -93,7 +132,7 @@ function reset(): void {
     player.controls.setRoute(route);
   }
   generation++;
-  inFlight = 0;
+  clearDrawing();
   tier = 'reference';
   if (assets.tier === 'play' && !desk) {
     enterPlayTier();
@@ -107,29 +146,66 @@ function enterPlayTier(): void {
     return;
   }
   generation++;
-  inFlight = 0;
+  clearDrawing();
   {
-    const ram = player.system.memory.ram.bytes.slice();
-    const renderer = (rdp ??= startRdp());
-    postRdp(
-      {
+    const height = assets.launch.height,
+      display = player.system.memory.display.snapshot(),
+      bytes = player.system.memory.ram.bytes;
+    if (!rdp.length) {
+      rdp = Array.from({ length: rdpWorkers || defaultRdpWorkers() }, (_, index) =>
+        startRdp(index),
+      );
+    }
+    clearDrawing();
+    const rows = Math.ceil(height / rdp.length);
+    rdp.forEach((worker, index) => {
+      const ram = bytes.slice();
+      const request: N64RdpRequest = {
         type: 'init',
         generation,
         ram,
-        display: player.system.memory.display.snapshot(),
-        height: assets.launch.height,
-      },
-      [ram.buffer],
-    );
+        display,
+        height,
+        // The last band also owns rows past the picture (taller images).
+        band: { top: index * rows, bottom: index === rdp.length - 1 ? 4096 : (index + 1) * rows },
+      };
+      worker.postMessage(request, [ram.buffer]);
+    });
     if (assets.blocks) {
       player.enableBlocks(assets.blocks);
     }
     player.enablePlayTier((frame) => {
       inFlight++;
-      renderer.postMessage({ type: 'frame', generation, frame } satisfies N64RdpRequest, [
-        frame.numbers.buffer,
-        frame.bytes.buffer,
-      ]);
+      // The first finished frame after a poll sampled a measured key press.
+      let marks: N64InputMark[] | undefined;
+      if (frame.fullSync && waiting.length && player) {
+        const polls = player.controls.polls,
+          at = stamp();
+        marks = waiting.filter((w) => polls > w.polls).map((w) => ({ ...w.mark, produced: at }));
+        waiting = waiting.filter((w) => polls <= w.polls);
+      }
+      pending.push({
+        remaining: rdp.length,
+        ticks: player!.system.ticks,
+        busy: 0,
+        ...(marks?.length ? { marks } : {}),
+      });
+      // Every band but the last gets a copy; the last takes the buffers.
+      rdp.forEach((worker, index) => {
+        const last = index === rdp.length - 1,
+          request: N64RdpRequest = {
+            type: 'frame',
+            generation,
+            frame: last
+              ? frame
+              : {
+                  numbers: frame.numbers.slice(),
+                  bytes: frame.bytes.slice(),
+                  fullSync: frame.fullSync,
+                },
+          };
+        worker.postMessage(request, last ? [frame.numbers.buffer, frame.bytes.buffer] : []);
+      });
     });
   }
   tier = 'play';
@@ -196,10 +272,7 @@ async function load(base: string, tier: N64ExecutionTier): Promise<void> {
   };
   reset();
 }
-function postRdp(message: N64RdpRequest, transfer: Transferable[]): void {
-  rdp?.postMessage(message, transfer);
-}
-function startRdp(): Worker {
+function startRdp(index: number): Worker {
   const worker = new Worker(new URL('./rdp-worker.js', import.meta.url), { type: 'module' });
   worker.onmessage = ({ data }: MessageEvent<N64RdpReply>) => {
     if (data.generation !== generation || !player) {
@@ -210,18 +283,56 @@ function startRdp(): Worker {
       send({ type: 'error', detail: data.detail });
       return;
     }
-    inFlight--;
-    if (data.pixels) {
-      frameDrawn();
-      update(data.pixels);
+    // A worker answers its tasks in order: this reply is for its next one.
+    const task = pending[replies[index]!++ - finishedTasks];
+    if (!task) {
+      return;
     }
-    schedule();
+    task.remaining--;
+    // Bands draw at once, so the slowest band is the task's drawing time.
+    task.busy = Math.max(task.busy, data.busy);
+    if (data.pixels && data.width) {
+      task.pixels ??= new Uint8Array(data.width * (assets?.launch.height ?? 0) * 4);
+      task.pixels.set(data.pixels, (data.top ?? 0) * data.width * 4);
+    }
+    finishDrawn();
   };
   worker.onerror = (event) => {
     running = false;
     send({ type: 'error', detail: event.message });
   };
   return worker;
+}
+/** Finish, in order, every task whose bands have all replied. */
+function finishDrawn(): void {
+  while (pending.length && pending[0]!.remaining === 0) {
+    const task = pending.shift()!;
+    finishedTasks++;
+    inFlight--;
+    if (measuring) {
+      timing.rdpBusy += task.busy;
+      if (stalledSince) {
+        timing.stalled += performance.now() - stalledSince;
+        stalledSince = 0;
+      }
+    }
+    if (task.marks) {
+      // Marks ride with the first finished picture at or after their task.
+      if (task.pixels) {
+        if (measuring) {
+          const at = stamp();
+          timing.marks.push(...task.marks.map((mark) => ({ ...mark, drawn: at })));
+        }
+      } else if (pending[0]) {
+        (pending[0].marks ??= []).push(...task.marks);
+      }
+    }
+    if (task.pixels) {
+      frameDrawn();
+      update(task.pixels, task.ticks);
+    }
+  }
+  schedule();
 }
 function frameDrawn(): void {
   const now = performance.now();
@@ -233,13 +344,14 @@ function frameDrawn(): void {
   }
   previousFrame = now;
 }
-function update(pixels?: Uint8Array): void {
+function update(pixels?: Uint8Array, frameTicks?: number): void {
   if (!player) {
     return;
   }
   send({
     type: 'update',
     ...(pixels ? { pixels } : {}),
+    ...(frameTicks !== undefined ? { frameTicks } : {}),
     audio: player.takeAudio(),
     polls: player.controls.polls,
     ticks: player.system.ticks,
@@ -253,7 +365,7 @@ function update(pixels?: Uint8Array): void {
     ...(measuring ? { timing } : {}),
   });
   if (measuring) {
-    timing = { produced: [], drawn: [], busy: 0 };
+    timing = { produced: [], drawn: [], busy: 0, rdpBusy: 0, stalled: 0, marks: [] };
   }
 }
 // Real-time pacing: the functional machine clock is 93.75 MHz (one CPU
@@ -262,7 +374,10 @@ function update(pixels?: Uint8Array): void {
 // stall (hidden tab, pause, slow host) pacing restarts rather than sprinting.
 const clockTicksPerMillisecond = 93750,
   maximumLeadMilliseconds = 20,
-  maximumLagMilliseconds = 250;
+  // Further behind than this, pacing restarts instead of catching up. Audio
+  // restarts from the present after an underrun, so a catch-up sprint longer
+  // than the audio queue's 150 ms overrun margin would be cut off and lost.
+  maximumLagMilliseconds = 120;
 let paceStart = 0,
   paceTicks = 0,
   paceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -297,6 +412,7 @@ function pump(): void {
   }
   const streaming = tier === 'play';
   if (streaming && inFlight >= maxInFlight) {
+    stalledSince ||= performance.now();
     // The RDP worker's next reply schedules more machine time.
     return;
   }
@@ -316,7 +432,11 @@ function pump(): void {
     if (measuring) {
       timing.busy += performance.now() - began;
       if (result.frame) {
-        timing.produced.push({ at: stamp(), ticks: player.system.ticks });
+        timing.produced.push({
+          at: stamp(),
+          ticks: player.system.ticks,
+          polls: player.controls.polls,
+        });
       }
     }
     let pixels: Uint8Array | undefined;
@@ -338,12 +458,19 @@ port.onmessage = (event) => {
   const message = event.data;
   try {
     if (message.type === 'load') {
+      rdpWorkers = message.rdpWorkers ?? 0;
       void load(message.base, message.tier).catch((error) =>
         send({ type: 'error', detail: (error as Error).message }),
       );
     } else if (message.type === 'reset') {
       reset();
     } else if (message.type === 'input') {
+      if (measuring && message.mark !== undefined && player) {
+        waiting.push({
+          mark: { pressed: message.mark, received: stamp() },
+          polls: player.controls.polls,
+        });
+      }
       player?.controls.update(message.input);
     } else if (message.type === 'measure') {
       measuring = true;
@@ -437,7 +564,7 @@ async function deskRequest(
       if (tier === 'play' && s.ticks === assets.launch.state.ticks) {
         // Nothing has run since the launch checkpoint, itself a boundary.
         generation++;
-        inFlight = 0;
+        clearDrawing();
         p.enterReferenceTier();
         tier = 'reference';
         last = 'Paused at the launch checkpoint on the reference tier.';
@@ -449,7 +576,7 @@ async function deskRequest(
           p.advance(50);
         }
         generation++;
-        inFlight = 0;
+        clearDrawing();
         p.enterReferenceTier();
         tier = 'reference';
         last =
