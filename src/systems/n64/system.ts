@@ -1,5 +1,6 @@
 import { Vr4300Machine, Vr4300Exception } from '../../runtime/vr4300.js';
-import { N64Memory, n64BaseRamBytes, type N64RamBytes } from './memory.js';
+import { N64Memory } from './memory.js';
+import type { N64Hardware } from './hardware.js';
 import { RspMachine, type RspProgram } from '../../runtime/rsp.js';
 
 /** Play-tier compiled CPU block: (machine, register words, RDRAM) → retired
@@ -39,11 +40,10 @@ export class N64System {
   constructor(
     cartridge: Uint8Array,
     entry: number,
-    eepromBytes: 0 | 512 | 2048 = 0,
+    hardware: N64Hardware,
     private readonly batchDevices = false,
-    ramBytes: N64RamBytes = n64BaseRamBytes,
   ) {
-    this.memory = new N64Memory(cartridge, eepromBytes, ramBytes);
+    this.memory = new N64Memory(cartridge, hardware);
     if (batchDevices) {
       this.memory.beforeDeviceAccess = () => this.flushDevices();
     }

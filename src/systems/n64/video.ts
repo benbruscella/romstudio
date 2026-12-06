@@ -6,7 +6,11 @@ export class N64Video {
   fields = 0;
   private phase = 0;
 
-  constructor(private readonly interrupt: () => void) {}
+  /** `clockHz`: the region's Video Interface clock (hardware.ts). */
+  constructor(
+    private readonly interrupt: () => void,
+    private readonly clockHz: number,
+  ) {}
 
   read(offset: number): number {
     return offset === 0x10 ? this.currentHalfLine : this.registers[offset >>> 2]!;
@@ -24,7 +28,7 @@ export class N64Video {
     return false;
   }
 
-  /** PAL scanline clock driven by the machine's declared functional CPU ticks.
+  /** Scanline clock driven by the machine's declared functional CPU ticks.
    * Register divisors are real VI units; instruction/cache costs remain an
    * approximation in the initial CPU backend. */
   advance(cpuTicks: number): void {
@@ -33,7 +37,7 @@ export class N64Video {
     if (horizontal <= 1 || vertical === 0) {
       return;
     }
-    this.phase += cpuTicks * 49656530 * 2;
+    this.phase += cpuTicks * this.clockHz * 2;
     const period = horizontal * 93750000;
     while (this.phase >= period) {
       this.phase -= period;
@@ -64,7 +68,7 @@ export class N64Video {
       return Infinity;
     }
     const lines = (target - this.currentHalfLine + vertical) % vertical || vertical;
-    return Math.ceil((lines * horizontal * 93750000 - this.phase) / (49656530 * 2));
+    return Math.ceil((lines * horizontal * 93750000 - this.phase) / (this.clockHz * 2));
   }
   restore(state: ReturnType<N64Video['snapshot']>): void {
     this.registers.set(state.registers);

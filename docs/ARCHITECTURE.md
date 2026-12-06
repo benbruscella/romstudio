@@ -85,18 +85,23 @@ One game cannot show which of its assumptions belong to the machine. Each system
    - a boot test that skips when the media is not installed, and records how far the shared machine runs it;
    - a README stating what is and is not verified.
 
-### Known N64 assumptions still to lift
+### N64: SM64 assumptions lifted under #11
 
-Super Mario 64 was the only N64 cartridge until Donkey Kong 64 (USA) was added under #11. This table tracks the SM64 values in shared N64 code and how far each has been lifted:
+Super Mario 64 was the only N64 cartridge until Donkey Kong 64 (USA) was added under #11. Console facts now reach the machine as one required, typed value, `N64Hardware` ([`hardware.ts`](../src/systems/n64/hardware.ts)): RDRAM size, TV type and EEPROM size. It comes from each recipe's `hardware` section, and N64 packages carry it in `checkpoint.json`. TypeScript rejects a machine built without it, so no SM64 value can be picked up by default. Synthetic machine tests use `syntheticN64Hardware`.
 
-| Assumption                                                                           | Where                                                                                                                                                                                            |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| RDRAM is 4 MiB                                                                       | lifted for the machine (`N64Memory`/`N64System` take `ramBytes` from the recipe); still fixed in the `N64Player` launch check and the ROM Desk RDRAM region in `web/app.ts`                      |
-| PAL video clock (49.66 MHz)                                                          | `N64Video.advance`                                                                                                                                                                               |
-| 512-byte EEPROM                                                                      | `N64Player` and the SM64 playback helpers                                                                                                                                                        |
-| 40 ms game frame (PAL, 25 Hz)                                                        | the paced presenter in `web/app.ts`, the `roms measure` default                                                                                                                                  |
-| Post-IPL3 state is declared, not executed                                            | now shared and recipe-driven (`src/systems/n64/startup.ts`), but it does not run the cartridge's IPL3, so CIC-specific effects are missing: DK64 stops at its CIC-6105 check. Next: execute IPL3 |
-| Microcode recognised by hash: aspMain (audio ABI 1) and Fast3D as shipped in SM64 EU | `aspmain.ts`, `fast3d.ts`: correctly keyed; other microcode (DK64 is expected to use F3DEX2) runs as original code until implemented                                                             |
+| Former SM64 assumption      | Now                                                                                                               |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| RDRAM is 4 MiB              | `hardware.ramBytes` sizes RDRAM, the player's launch check and the ROM Desk region                                |
+| PAL video clock (49.66 MHz) | the VI and the audio DAC take the clock for `hardware.tvType` (PAL 49.656530, NTSC 48.681812, MPAL 48.628316 MHz) |
+| 512-byte EEPROM             | `hardware.eepromBytes`                                                                                            |
+| 40 ms game frame            | the paced presenter and `roms measure` use the game's own period, the median guest time between frames            |
+| SM64-only post-IPL3 fixture | shared and recipe-driven ([`startup.ts`](../src/systems/n64/startup.ts)); checked against SM64's own IPL3         |
+| CIC assumed 6102            | `cartridge.cic` in the recipe, checked against the boot code's CRC32; the PIF seed comes from it                  |
+
+Still open:
+
+- **IPL3 runs, but builds still declare its result.** [`runN64Ipl3`](../src/systems/n64/startup.ts) runs a cartridge's own boot code from SP DMEM, starting from the PIF's hand-off: the CIC seed and TV type in registers, and RDRAM already configured. SM64's CIC-6102 IPL3 reaches the entry in 6.28 M instructions and leaves exactly the declared start-up's loaded megabyte and low-memory words, which an integration test checks. CIC-6105 IPL3 decrypts an RSP routine with the eight words the console boot ROM leaves in IMEM. Those words are console bytes, which the project does not carry, so DK64 still boots from the declared start-up and stops at its 6105 check. Run outside the repository with those words, its IPL3 reaches the entry and leaves the word the game checks. How to supply them is the owner's decision (a local console input, like media, would fit [docs/BUILD.md](BUILD.md)'s rule).
+- **Microcode coverage.** High-level microcode (aspMain audio ABI 1, and Fast3D as shipped in SM64 EU) is correctly keyed by hash. Other microcode runs as original code until implemented; DK64 is expected to use F3DEX2.
 
 ## Verification and honesty
 

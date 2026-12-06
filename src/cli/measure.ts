@@ -19,8 +19,9 @@ export interface MeasureOptions {
   game: string;
   seconds: number;
   warmup: number;
-  /** Nominal frame period in milliseconds (40 for a 25 Hz PAL game). */
-  period: number;
+  /** Frame period in milliseconds. Default: the game's own, the median guest
+   * time between produced frames (40 for a 25 Hz PAL game). */
+  period?: number;
   route?: unknown[];
   /** Extra player query parameters, such as present=immediate or tier=reference. */
   query?: string;
@@ -573,6 +574,7 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
       await writeFile(options.screenshot, Buffer.from(shot.data, 'base64'));
     }
     const produced = after.produced.filter((frame) => frame.at >= from && frame.at <= to);
+    const period = options.period ?? guestPeriod(produced);
     const first = before.produced[before.produced.length - 1];
     const last = after.produced[after.produced.length - 1];
     const wall = (last?.at ?? to) - (first?.at ?? from);
@@ -590,14 +592,14 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
       },
       browser: version.product,
       headless: options.headed !== true,
-      window: { seconds: (to - from) / 1000, warmup: options.warmup, period: options.period },
+      window: { seconds: (to - from) / 1000, warmup: options.warmup, period },
       produced: summarizeIntervals(
         produced.map((frame) => frame.at),
-        options.period,
+        period,
       ),
-      lateness: summarizeLateness(produced, options.period),
-      drawn: summarizeIntervals(within(after.drawn, from, to), options.period),
-      presented: summarizeIntervals(within(after.presented, from, to), options.period),
+      lateness: summarizeLateness(produced, period),
+      drawn: summarizeIntervals(within(after.drawn, from, to), period),
+      presented: summarizeIntervals(within(after.presented, from, to), period),
       // 93.75 MHz functional N64 clock; other systems report 0 until they add timing.
       guestSpeed:
         first && last && wall > 0
@@ -626,7 +628,7 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
       longFrames: produced.flatMap((frame, n) => {
         const ms = n ? frame.at - produced[n - 1]!.at : 0;
         const guestMs = n ? (frame.ticks - produced[n - 1]!.ticks) / 93750 : 0;
-        return ms > options.period * 1.5
+        return ms > period * 1.5
           ? [{ ms: Math.round(ms), guestMs: Math.round(guestMs), poll: frame.polls }]
           : [];
       }),
@@ -644,18 +646,38 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
   }
 }
 
-function summarizeLateness(
+/** The game's frame period: median guest milliseconds between frames. */
+export function guestPeriod(produced: { ticks: number }[]): number {
+  const deltas = produced
+    .slice(1)
+    .map((frame, n) => (frame.ticks - produced[n]!.ticks) / 93750)
+    .filter((delta) => delta > 0)
+    .sort((a, b) => a - b);
+  return deltas.length ? Math.round(deltas[deltas.length >> 1]! * 10) / 10 : 40;
+}
+
+export function summarizeLateness(
   produced: { at: number; ticks: number }[],
   period: number,
 ): NonNullable<MeasureResult['lateness']> {
   const offsets = produced.map((frame) => frame.at - frame.ticks / 93750);
+  // Frames produced early with time banked during a level load are not late,
+  // and do not become the reference: the page shows them on schedule.
+  const banked = new Set<number>();
   let start = 0,
     hitches = 0;
   const lateness = offsets.map((offset, n) => {
-    let best = offset;
+    let best = Infinity;
     for (let back = n - 1; back >= Math.max(start, n - 50); back--) {
-      best = Math.min(best, offsets[back]!);
+      if (!banked.has(back)) {
+        best = Math.min(best, offsets[back]!);
+      }
     }
+    if (Number.isFinite(best) && offset < best - period) {
+      banked.add(n);
+      return 0;
+    }
+    best = Math.min(best, offset);
     if (offset - best > 120) {
       // Matches the player's maximum lag (web/worker.ts): pacing restarts.
       hitches++;

@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { n64VideoClockHz, syntheticN64Hardware } from './hardware.js';
 import assert from 'node:assert/strict';
 import { N64Memory } from './memory.js';
 import { N64System } from './system.js';
@@ -13,7 +14,7 @@ import { decodeRsp, liftRsp } from '../../transpiler/rsp.js';
 import type { RspMachine, RspProgram } from '../../runtime/rsp.js';
 
 test('fast RAM words retain bus byte order, aliases, shared views and non-RAM guards', () => {
-  const m = new N64Memory(Uint8Array.from([1, 2, 3, 4]));
+  const m = new N64Memory(Uint8Array.from([1, 2, 3, 4]), syntheticN64Hardware);
   m.ram.bytes.set([0x12, 0x34, 0x56, 0x78]);
   for (const address of [0, 0x80000000, 0xa0000000]) {
     assert.equal(m.read32(address), 0x12345678);
@@ -33,7 +34,7 @@ test('fast RAM words retain bus byte order, aliases, shared views and non-RAM gu
 });
 
 test('idle candidate inspection rejects ordinary and invalid fetches without a virtual bus read', () => {
-  const system = new N64System(new Uint8Array(0), 0x80000000);
+  const system = new N64System(new Uint8Array(0), 0x80000000, syntheticN64Hardware);
   system.memory.ram.write32(0, 0x24420001); // ADDIU $v0,$v0,1 is ordinary game code.
   let reads = 0;
   const read = system.cpu.bus.read32.bind(system.cpu.bus);
@@ -52,7 +53,7 @@ test('idle candidate inspection rejects ordinary and invalid fetches without a v
 });
 
 test('unaligned CPU fetch faults are delivered by ordinary execution after idle rejection', () => {
-  const system = new N64System(new Uint8Array(0), 0x80000002);
+  const system = new N64System(new Uint8Array(0), 0x80000002, syntheticN64Hardware);
   system.cpu.control.write(12, 0);
   assert.equal(system.advanceIdle(), 0);
   assert.equal(system.synchronousExceptions, 0);
@@ -67,7 +68,7 @@ test('unaligned CPU fetch faults are delivered by ordinary execution after idle 
 });
 
 test('matching RDRAM words still require valid permissions and branch-delay state', () => {
-  const system = new N64System(new Uint8Array(0), 0xa0000000);
+  const system = new N64System(new Uint8Array(0), 0xa0000000, syntheticN64Hardware);
   system.memory.ram.write32(0, 0x1000ffff);
   system.memory.ram.write32(4, 0);
   system.cpu.control.write(12, 0x10); // User mode cannot execute a kernel alias.
@@ -88,8 +89,8 @@ test('static instruction and page dispatch deliver fetch faults like original re
     );
     for (const pc of [0x80000002, 0x80002002]) {
       const recovery = new N64Recovery();
-      const original = new N64System(new Uint8Array(0), pc),
-        replay = new N64System(new Uint8Array(0), pc);
+      const original = new N64System(new Uint8Array(0), pc, syntheticN64Hardware),
+        replay = new N64System(new Uint8Array(0), pc, syntheticN64Hardware);
       for (const s of [original, replay]) {
         s.cpu.control.write(12, 0);
       }
@@ -111,7 +112,7 @@ test('original and static CPU execution use one instruction fetch before retirin
     (await importStaticProgram<Vr4300Machine>(liftVr4300Pages([instruction]))).step,
   ];
   for (const step of operations) {
-    const s = new N64System(new Uint8Array(0), 0x80000000);
+    const s = new N64System(new Uint8Array(0), 0x80000000, syntheticN64Hardware);
     const read = s.memory.read32.bind(s.memory);
     let fetches = 0;
     s.memory.read32 = (address) => {
@@ -130,7 +131,7 @@ test('original and static CPU execution use one instruction fetch before retirin
 });
 
 test('idle coalescing reuses its freshly inspected RDRAM words and sees later writes', () => {
-  const s = new N64System(new Uint8Array(0), 0x80000000);
+  const s = new N64System(new Uint8Array(0), 0x80000000, syntheticN64Hardware);
   s.memory.ram.write32(0, 0x1000ffff);
   s.memory.ram.write32(4, 0);
   s.cpu.bus.read32 = () => {
@@ -186,8 +187,8 @@ test('RSP spans and branch runs preserve clocks, DMA, PCM and interrupts against
     for (const phase of [0, 1, 2]) {
       for (const compare of [7, 53, 999]) {
         const systems = [
-          new N64System(new Uint8Array(32), 0x80000000),
-          new N64System(new Uint8Array(32), 0x80000000, 0, true),
+          new N64System(new Uint8Array(32), 0x80000000, syntheticN64Hardware),
+          new N64System(new Uint8Array(32), 0x80000000, syntheticN64Hardware, true),
         ];
         const samples: number[][][] = [[], []];
         for (const [index, s] of systems.entries()) {
@@ -274,10 +275,12 @@ test('coalescing a guarded idle loop preserves DMA, PCM, VI, Count/Compare and R
       new N64System(
         Uint8Array.from({ length: 32 }, (_, i) => i),
         0x80000000,
+        syntheticN64Hardware,
       ),
       new N64System(
         Uint8Array.from({ length: 32 }, (_, i) => i),
         0x80000000,
+        syntheticN64Hardware,
       ),
     ];
     const samples = [[], []] as number[][][];
@@ -331,7 +334,7 @@ test('coalescing a guarded idle loop preserves DMA, PCM, VI, Count/Compare and R
 });
 
 test('idle coalescing rejects changed words and stops exactly at an accepted timer interrupt', async () => {
-  const system = new N64System(new Uint8Array(0), 0x80000000),
+  const system = new N64System(new Uint8Array(0), 0x80000000, syntheticN64Hardware),
     m = system.memory;
   m.ram.write32(0, 0x1000ffff);
   m.ram.write32(4, 0x24010001);
@@ -360,8 +363,8 @@ test('a bounded RSP run stops before a gap and preserves the ordinary pending-ti
     liftRsp(words.map((word, i) => decodeRsp(word, i * 4))),
   )) as RspProgram;
   const systems = [
-    new N64System(new Uint8Array(0), 0x80000000),
-    new N64System(new Uint8Array(0), 0x80000000),
+    new N64System(new Uint8Array(0), 0x80000000, syntheticN64Hardware),
+    new N64System(new Uint8Array(0), 0x80000000, syntheticN64Hardware),
   ];
   for (const [index, s] of systems.entries()) {
     s.memory.ram.write32(0, 0x1000ffff);
@@ -392,7 +395,10 @@ test('a bounded RSP run stops before a gap and preserves the ordinary pending-ti
 });
 
 test('an RSP debugger stop resumes its pending clock tick without retiring the CPU twice', async () => {
-  const systems = Array.from({ length: 3 }, () => new N64System(new Uint8Array(0), 0x80000000));
+  const systems = Array.from(
+    { length: 3 },
+    () => new N64System(new Uint8Array(0), 0x80000000, syntheticN64Hardware),
+  );
   const words = [0x24210001, 0x24210001];
   const cpu = await importStaticProgram<Vr4300Machine>(
     liftVr4300(words.map((word, i) => decodeVr4300(word, 0x80000000 + i * 4))),
@@ -433,8 +439,8 @@ test('an RSP debugger stop resumes its pending clock tick without retiring the C
 
 test('a complete N64 checkpoint resumes CPU/RSP delay slots, DMA, PCM and controller traffic independently', async () => {
   const rom = Uint8Array.from({ length: 64 }, (_, i) => i),
-    native = new N64System(rom, 0x80000000, 512),
-    restored = new N64System(rom, 0x80000000, 512);
+    native = new N64System(rom, 0x80000000, { ...syntheticN64Hardware, eepromBytes: 512 }),
+    restored = new N64System(rom, 0x80000000, { ...syntheticN64Hardware, eepromBytes: 512 });
   const words = [0x10000001, 0x24010007, 0];
   words.forEach((word, i) => native.memory.ram.write32(i * 4, word));
   const program = await importStaticProgram<Vr4300Machine>(
@@ -503,7 +509,7 @@ test('a complete N64 checkpoint resumes CPU/RSP delay slots, DMA, PCM and contro
 
 test('N64 memory keeps KSEG aliases, big-endian cartridge/PIF reads and strict unmapped devices', () => {
   const rom = Uint8Array.from([0x80, 0x37, 0x12, 0x40, 1, 2, 3, 4]);
-  const memory = new N64Memory(rom);
+  const memory = new N64Memory(rom, syntheticN64Hardware);
   rom[0] = 0;
   assert.equal(memory.read32(0xb0000000), 0x80371240);
   memory.write64(0x80000100, 0x123456789abcdef0n);
@@ -538,7 +544,7 @@ test('MI paired mask commands and interrupt acknowledgement are observable', () 
 
 test('PI schedules ROM bytes, asserts completion and permits explicit acknowledgement/reset', () => {
   const rom = Uint8Array.from({ length: 64 }, (_, index) => index);
-  const memory = new N64Memory(rom);
+  const memory = new N64Memory(rom, syntheticN64Hardware);
   memory.write32(0xa4600000, 0x100);
   memory.write32(0xa4600004, 0x10000008);
   memory.write32(0xa460000c, 15);
@@ -652,9 +658,13 @@ test('AI consumes signed stereo samples from a two-entry FIFO at the programmed 
     view.setInt16(index * 2, value, false),
   );
   let interrupt = false;
-  const audio = new N64Audio(ram, (asserted) => {
-    interrupt = asserted;
-  });
+  const audio = new N64Audio(
+    ram,
+    (asserted) => {
+      interrupt = asserted;
+    },
+    n64VideoClockHz.PAL,
+  );
   const heard: number[][] = [];
   audio.output = (left, right) => {
     heard.push([left, right]);
@@ -685,7 +695,7 @@ test('AI consumes signed stereo samples from a two-entry FIFO at the programmed 
 });
 
 test('the N64 machine enters the guest CP1 exception before committing a disabled load', async () => {
-  const system = new N64System(new Uint8Array(4096), 0x80000000);
+  const system = new N64System(new Uint8Array(4096), 0x80000000, syntheticN64Hardware);
   const word = 0xc4000100; // LWC1 f0, $100(zero)
   system.memory.write32(0, word);
   const program = await importStaticProgram<Vr4300Machine>(
@@ -702,7 +712,7 @@ test('the N64 machine enters the guest CP1 exception before committing a disable
 });
 
 test('VI uses its PAL divisors, raises the programmed line interrupt and clears it on write', () => {
-  const memory = new N64Memory(new Uint8Array(4096));
+  const memory = new N64Memory(new Uint8Array(4096), syntheticN64Hardware);
   memory.write32(0x04400018, 625);
   memory.write32(0x0440001c, 3177);
   memory.write32(0x0440000c, 2);
@@ -716,7 +726,7 @@ test('VI uses its PAL divisors, raises the programmed line interrupt and clears 
 });
 
 test('SP DMA preserves the selected memory bank, stride, busy bits and semaphore behavior', () => {
-  const memory = new N64Memory(new Uint8Array(4096));
+  const memory = new N64Memory(new Uint8Array(4096), syntheticN64Hardware);
   memory.ram.bytes.set(
     Array.from({ length: 32 }, (_, index) => index + 1),
     0x100,
@@ -744,7 +754,7 @@ test('SP DMA preserves the selected memory bank, stride, busy bits and semaphore
 });
 
 test('the coupled RSP clock retires two instructions per three CPU ticks and BREAK reaches MI', async () => {
-  const system = new N64System(new Uint8Array(4096), 0);
+  const system = new N64System(new Uint8Array(4096), 0, syntheticN64Hardware);
   const words = [0x24010007, 0x24210001, 13]; // ADDIU r1,0,7; ADDIU r1,r1,1; BREAK
   words.forEach((word, i) => system.memory.signal.view.setUint32(0x1000 + i * 4, word, false));
   const program = await importStaticProgram<RspMachine>(
@@ -776,8 +786,8 @@ test('the coupled RSP clock retires two instructions per three CPU ticks and BRE
 });
 
 test('restoring SP DMA preserves queued work without sharing mutable transfer records', () => {
-  const source = new N64Memory(new Uint8Array(4096)),
-    restored = new N64Memory(new Uint8Array(4096));
+  const source = new N64Memory(new Uint8Array(4096), syntheticN64Hardware),
+    restored = new N64Memory(new Uint8Array(4096), syntheticN64Hardware);
   for (const memory of [source, restored]) {
     memory.ram.bytes.set([1, 2, 3, 4, 5, 6, 7, 8], 0x100);
   }
@@ -795,7 +805,7 @@ test('restoring SP DMA preserves queued work without sharing mutable transfer re
 });
 
 test('RDP FIFO setup exposes aligned pointers and stops before acknowledging unrendered work', () => {
-  const memory = new N64Memory(new Uint8Array(0));
+  const memory = new N64Memory(new Uint8Array(0), syntheticN64Hardware);
   memory.signal.view.setUint32(0x100, 0xc1000000, false); // Unsupported command, not an RDP no-op.
   memory.write32(0x0410000c, 2); // XBUS commands from RSP DMEM.
   memory.write32(0x04100000, 0x107);
@@ -816,8 +826,8 @@ test('RDP FIFO setup exposes aligned pointers and stops before acknowledging unr
 test('deferred device calls preserve ordinary CPU observations, DMA ordering, audio and inspection', () => {
   for (const limit of [1, 7, 31, 63, 257, 4096]) {
     const systems = [
-      new N64System(new Uint8Array(32), 0x80000000),
-      new N64System(new Uint8Array(32), 0x80000000, 0, true),
+      new N64System(new Uint8Array(32), 0x80000000, syntheticN64Hardware),
+      new N64System(new Uint8Array(32), 0x80000000, syntheticN64Hardware, true),
     ];
     const observations: number[][] = [[], []],
       samples: number[][][] = [[], []];
@@ -893,8 +903,8 @@ test('RSP DMA wait-loop coalescing stops at the same DMA/interrupt boundary in e
   for (const phase of [0, 1, 2]) {
     for (const limit of [7, 127, 519, 520, 521, 553, 1000]) {
       const systems = [
-        new N64System(new Uint8Array(32), 0x80000000),
-        new N64System(new Uint8Array(32), 0x80000000, 0, true),
+        new N64System(new Uint8Array(32), 0x80000000, syntheticN64Hardware),
+        new N64System(new Uint8Array(32), 0x80000000, syntheticN64Hardware, true),
       ];
       for (const [index, s] of systems.entries()) {
         for (const at of [0, 0x180]) {

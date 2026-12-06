@@ -13,6 +13,10 @@ export class BrowserAudio {
    * previous buffer had finished (an audible gap); `overruns` counts restarts
    * because far more than the lead was already queued. */
   readonly stats = { buffers: 0, underruns: 0, overruns: 0, seconds: 0, lead: 0.06 };
+  /** `headroomSeconds`: how far past the lead the queue may run before it
+   * restarts. A player that runs ahead of wall time on purpose (N64 load
+   * banking) must pass its largest early margin, or its sound is cut. */
+  constructor(private readonly headroomSeconds = 0.15) {}
   get active(): boolean {
     return this.context?.state === 'running';
   }
@@ -37,7 +41,7 @@ export class BrowserAudio {
       return;
     }
     const now = context.currentTime,
-      limit = this.lead + 0.15;
+      limit = this.lead + this.headroomSeconds;
     if (this.next < now || this.next > now + limit) {
       if (this.next > now + limit) {
         this.stats.overruns++;

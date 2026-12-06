@@ -4,6 +4,26 @@ import type { N64Display } from '../display.js';
 import type { RdpFrame } from '../rdp-stream.js';
 import type { DeskStepKind } from '../../../web/desk/types.js';
 
+/** Real-time pacing of the machine worker, shared with the page so the audio
+ * queue can hold everything the pacer may produce early (issue #11).
+ * - `leadMilliseconds`: how far the guest may run ahead of wall time.
+ * - `loadAfterMilliseconds`: guest time without a frame that marks a level
+ *   load; nothing on screen depends on pacing then.
+ * - `loadLeadMilliseconds`: the lead allowed during a load, so slow stretches
+ *   spend the bank instead of falling behind.
+ * - `maximumLagMilliseconds`: further behind than this, pacing restarts
+ *   instead of catching up. */
+export const n64Pacing = {
+  leadMilliseconds: 20,
+  loadAfterMilliseconds: 100,
+  loadLeadMilliseconds: 300,
+  maximumLagMilliseconds: 120,
+} as const;
+/** Audio the page must accept beyond its lead: a full load bank plus a full
+ * catch-up after an underrun, and 150 ms for one batch and timer jitter. */
+export const n64AudioHeadroomSeconds =
+  (n64Pacing.loadLeadMilliseconds + n64Pacing.maximumLagMilliseconds) / 1000 + 0.15;
+
 /** Play uses the play tier; `reference` runs every original RSP task, for
  * comparison. See docs/ARCHITECTURE.md#execution-tiers. */
 export type N64ExecutionTier = 'play' | 'reference';
@@ -30,7 +50,8 @@ export type N64DeskRequest =
   | { op: 'read'; space: string; address: number; length: number }
   | { op: 'restart' };
 export type N64WorkerReply =
-  | { type: 'ready'; pixels: Uint8Array }
+  /** `ramBytes`: installed RDRAM, from the cartridge's declared hardware. */
+  | { type: 'ready'; pixels: Uint8Array; ramBytes: number }
   | {
       type: 'update';
       pixels?: Uint8Array;

@@ -41,10 +41,17 @@ export class N64Player {
     private readonly idleAddresses?: ReadonlySet<number>,
     local?: RspProgram['runLocal'],
   ) {
-    if (launch.schemaVersion !== 1 || ram.length !== 4194304 || signal.length !== 8192) {
+    if (!launch.hardware) {
+      throw new Error('This N64 package predates declared hardware; rebuild it.');
+    }
+    if (
+      launch.schemaVersion !== 1 ||
+      ram.length !== launch.hardware.ramBytes ||
+      signal.length !== 8192
+    ) {
       throw new Error('Invalid N64 launch memories.');
     }
-    const s = (this.system = new N64System(cartridge, 0, 512, true));
+    const s = (this.system = new N64System(cartridge, 0, launch.hardware, true));
     s.memory.ram.bytes.set(ram);
     s.memory.signal.memory.set(signal);
     s.enableRsp(rsp, linear, local);

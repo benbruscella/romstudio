@@ -31,6 +31,7 @@ Each system needs at least three games, so machine code can be separated from ca
 1. Put the media in `roms/<system>/<game>/` and run `npm run cli -- identify roms/<system>/<game>`.
 2. Write `src/games/<system>/<game>/recipe.json`:
    - the raw and canonical hashes and the release identity;
+   - for N64, the boot chip under `cartridge`: `cic` and `bootCodeCrc32`, as `identify` reports them;
    - every hardware fact the machine needs, under `hardware` (for N64: `rdramBytes`, `tvType`, `eepromBytes`), with launch facts under `launch`;
    - leave out what has not been verified, rather than guessing.
 3. Check what the new game contradicts. If a value is hard-coded in `src/systems/<system>/` and differs for this game, move it into the recipes first, with the existing games' tests still passing.

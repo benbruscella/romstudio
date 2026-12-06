@@ -6,6 +6,7 @@ import type { RspMachine, RspProgram } from '../../../runtime/rsp.js';
 import { clearN64Trace } from '../checkpoint.js';
 import { describeTick, n64DeskRead, n64DeskState } from './desk.js';
 import type { N64RouteEvent } from '../input.js';
+import { n64Pacing } from './protocol.js';
 import type {
   N64DeskRequest,
   N64ExecutionTier,
@@ -137,7 +138,7 @@ function reset(): void {
   if (assets.tier === 'play' && !desk) {
     enterPlayTier();
   }
-  send({ type: 'ready', pixels: player.pixels() });
+  send({ type: 'ready', pixels: player.pixels(), ramBytes: player.system.memory.ram.bytes.length });
 }
 /** Start (or return to) the play tier from the machine's current state. The
  * RDP worker receives a fresh copy of RDRAM and the display state. */
@@ -372,18 +373,24 @@ function update(pixels?: Uint8Array, frameTicks?: number): void {
 // instruction per tick, as in video.ts and audio.ts). Once the host can run
 // faster than the console, the guest must not run ahead of wall time. After a
 // stall (hidden tab, pause, slow host) pacing restarts rather than sprinting.
+// Level loads bank up to `loadLeadMilliseconds` ahead (see n64Pacing); the
+// audio queue holds what is produced early, and the page shows the next
+// picture on its guest schedule.
 const clockTicksPerMillisecond = 93750,
-  maximumLeadMilliseconds = 20,
-  // Further behind than this, pacing restarts instead of catching up. Audio
-  // restarts from the present after an underrun, so a catch-up sprint longer
-  // than the audio queue's 150 ms overrun margin would be cut off and lost.
-  maximumLagMilliseconds = 120;
+  {
+    leadMilliseconds: maximumLeadMilliseconds,
+    loadAfterMilliseconds,
+    loadLeadMilliseconds,
+    maximumLagMilliseconds,
+  } = n64Pacing;
+let lastFrameTicks = 0;
 let paceStart = 0,
   paceTicks = 0,
   paceTimer: ReturnType<typeof setTimeout> | undefined;
 function restartPacing(): void {
   paceStart = performance.now();
   paceTicks = player?.system.ticks ?? 0;
+  lastFrameTicks = paceTicks;
 }
 /** Milliseconds to wait before running more guest time; 0 to run now. */
 function paceDelay(): number {
@@ -396,7 +403,10 @@ function paceDelay(): number {
     restartPacing();
     return 0;
   }
-  return lead > maximumLeadMilliseconds ? lead - maximumLeadMilliseconds : 0;
+  const loading =
+      (player.system.ticks - lastFrameTicks) / clockTicksPerMillisecond > loadAfterMilliseconds,
+    allowed = loading ? loadLeadMilliseconds : maximumLeadMilliseconds;
+  return lead > allowed ? lead - allowed : 0;
 }
 function schedule(): void {
   if (scheduled || !running) {
@@ -429,6 +439,9 @@ function pump(): void {
   try {
     const began = measuring ? performance.now() : 0;
     const result = player.advance();
+    if (result.frame) {
+      lastFrameTicks = player.system.ticks;
+    }
     if (measuring) {
       timing.busy += performance.now() - began;
       if (result.frame) {

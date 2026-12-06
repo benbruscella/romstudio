@@ -1,5 +1,10 @@
 import type { N64System } from '../../../../systems/n64/system.js';
-import { n64Ipl3, prepareN64Startup, type N64BootFacts } from '../../../../systems/n64/startup.js';
+import {
+  hardwareOf,
+  n64Ipl3,
+  prepareN64Startup,
+  type N64BootFacts,
+} from '../../../../systems/n64/startup.js';
 import { sm64Entry } from '../code/startup.js';
 
 /** SM64 EU's boot facts (see recipe.json): base 4 MiB RDRAM, PAL, 4 Kbit
@@ -9,7 +14,11 @@ export const sm64BootFacts: N64BootFacts = {
   ramBytes: 0x400000,
   tvType: 'PAL',
   eepromBytes: 512,
+  cic: '6102',
 };
+
+/** SM64's console facts, for every machine its recovery builds. */
+export const sm64Hardware = hardwareOf(sm64BootFacts);
 
 /** Recorded in reports; unchanged from the fixture SM64's evidence used. */
 export const sm64StartupFixture = {

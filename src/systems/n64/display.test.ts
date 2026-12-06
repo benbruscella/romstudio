@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { syntheticN64Hardware } from './hardware.js';
 import assert from 'node:assert/strict';
 import { N64Memory } from './memory.js';
 import { rdpCommandBytes } from './display.js';
@@ -13,7 +14,7 @@ function submit(memory: N64Memory, words: number[][]) {
 }
 
 test('RDP fill cycle clips RGBA16 pixels and selects packed colors by RDRAM word position', () => {
-  const memory = new N64Memory(new Uint8Array(0));
+  const memory = new N64Memory(new Uint8Array(0), syntheticN64Hardware);
   memory.ram.bytes.fill(0x55, 0xf8, 0x130);
   submit(memory, [
     [0xef300000, 0], // Fill cycle.
@@ -40,7 +41,7 @@ test('RDP fill cycle clips RGBA16 pixels and selects packed colors by RDRAM word
 });
 
 test('RDP RGBA32 fill endpoints include a single column and do not touch neighboring pixels', () => {
-  const memory = new N64Memory(new Uint8Array(0));
+  const memory = new N64Memory(new Uint8Array(0), syntheticN64Hardware);
   memory.ram.bytes.fill(0x11, 0x200, 0x220);
   submit(memory, [
     [0xef300000, 0],
@@ -59,7 +60,7 @@ test('RDP RGBA32 fill endpoints include a single column and do not touch neighbo
 });
 
 test('a draw breakpoint stops at a complete triangle without writing pixels or raising completion', () => {
-  const memory = new N64Memory(new Uint8Array(0));
+  const memory = new N64Memory(new Uint8Array(0), syntheticN64Hardware);
   memory.display.beforeDraw = () => {
     throw new Error('triangle breakpoint');
   };
@@ -85,7 +86,7 @@ test('RDP waits for every coefficient word before executing a split triangle pac
   );
   assert.equal(rdpCommandBytes(0x24), 16);
   assert.equal(rdpCommandBytes(0x25), 16);
-  const memory = new N64Memory(new Uint8Array(0));
+  const memory = new N64Memory(new Uint8Array(0), syntheticN64Hardware);
   memory.display.beforeDraw = (command) => {
     throw new Error(`triangle ${command.opcode} ${command.bytes}`);
   };
@@ -104,8 +105,8 @@ test('RDP waits for every coefficient word before executing a split triangle pac
 });
 
 test('RDP texture commands retain TMEM and bounds through a device checkpoint', () => {
-  const memory = new N64Memory(new Uint8Array(0)),
-    restored = new N64Memory(new Uint8Array(0));
+  const memory = new N64Memory(new Uint8Array(0), syntheticN64Hardware),
+    restored = new N64Memory(new Uint8Array(0), syntheticN64Hardware);
   memory.ram.write32(0x100, 0xf80107c1);
   memory.ram.write32(0x104, 0x003fffff);
   submit(memory, [
@@ -127,7 +128,7 @@ test('RDP texture rectangles decode their second word, axes and copy-cycle deriv
     [0xe5, 0, 0x04000400, [0xf801, 0x003f, 0x07c1, 0xffff]],
     [0xe4, 2, 0x10000400, [0xf801, 0x07c1, 0x003f, 0xffff]],
   ] as const) {
-    const memory = new N64Memory(new Uint8Array(0));
+    const memory = new N64Memory(new Uint8Array(0), syntheticN64Hardware);
     memory.ram.write32(0x800, 0xf80107c1);
     memory.ram.write32(0x808, 0x003fffff);
     memory.ram.bytes.fill(0x55, 0x100, 0x120);
@@ -162,8 +163,8 @@ test('RDP texture rectangles decode their second word, axes and copy-cycle deriv
 });
 
 test('a frozen RDP FIFO resumes from a copied checkpoint without sharing mutable state', () => {
-  const original = new N64Memory(new Uint8Array(0)),
-    restored = new N64Memory(new Uint8Array(0));
+  const original = new N64Memory(new Uint8Array(0), syntheticN64Hardware),
+    restored = new N64Memory(new Uint8Array(0), syntheticN64Hardware);
   original.write32(0x0410000c, 8);
   submit(original, [
     [0xef300000, 0],

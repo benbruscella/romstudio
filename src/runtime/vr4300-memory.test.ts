@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { syntheticN64Hardware } from '../systems/n64/hardware.js';
 import assert from 'node:assert/strict';
 import { Vr4300Machine, Vr4300Ram, Vr4300Exception } from './vr4300.js';
 import { N64System } from '../systems/n64/system.js';
@@ -20,7 +21,7 @@ function mapping(cpu: Vr4300Machine, pageMask = 0, global = true) {
 }
 
 test('CPU mapped reads reach RDRAM while physical RSP/DMA addresses retain their own domain', () => {
-  const system = new N64System(new Uint8Array(0), 0x80000000);
+  const system = new N64System(new Uint8Array(0), 0x80000000, syntheticN64Hardware);
   mapping(system.cpu, 0x1e000);
   system.memory.ram.write32(0x390650, 0xd1d4);
   system.memory.signal.view.setUint32(0x650, 0x12345678, false);
@@ -96,7 +97,7 @@ test('TLB faults retain branch EPC/BD, privilege checks precede lookup, and ERL 
   assert.equal(other.cpu.bus.read32(0x1000), 0xfeedface);
   assert.throws(() => other.cpu.bus.write32(0x1001, 0), Vr4300Exception);
   assert.equal((other.cpu.control.read(13) >>> 2) & 31, 5);
-  const system = new N64System(new Uint8Array(0), 0x80000000);
+  const system = new N64System(new Uint8Array(0), 0x80000000, syntheticN64Hardware);
   system.memory.ram.write32(0, 0x1000ffff);
   system.cpu.control.write(12, 0x10);
   assert.equal(system.advanceIdle(), 0); // Optimization must not raise speculative faults.

@@ -15,6 +15,28 @@ export function n64ByteOrder(bytes: Uint8Array): N64ByteOrder | undefined {
   ];
 }
 
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) {
+    c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  return c >>> 0;
+});
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const byte of bytes) {
+    c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+/** CIC chips identified by the CRC32 of the boot code (ROM 0x40–0xFFF), as
+ * observed in pinned cartridges. Others report no CIC until one is pinned. */
+const cicByBootCode: Readonly<Record<number, N64Cic>> = {
+  0x90bb6cb5: '6102',
+  0x98bc2c86: '6105',
+};
+export type N64Cic = '6101' | '6102' | '6103' | '6105' | '6106';
+
 /** Normalize a cartridge dump for big-endian MIPS reads without changing the
  * original file. The raw-image hash remains separate from its canonical hash. */
 export function readN64Rom(bytes: Uint8Array) {
@@ -38,6 +60,7 @@ export function readN64Rom(bytes: Uint8Array) {
     String.fromCharCode(...rom.subarray(start, start + length))
       .replace(/\0/g, '')
       .trimEnd();
+  const bootCodeCrc32 = crc32(rom.subarray(0x40, 0x1000));
   return {
     rom,
     byteOrder,
@@ -51,6 +74,8 @@ export function readN64Rom(bytes: Uint8Array) {
       releaseCode: view.getUint32(12, false),
       crc1: view.getUint32(16, false),
       crc2: view.getUint32(20, false),
+      bootCodeCrc32,
+      cic: cicByBootCode[bootCodeCrc32],
     },
   };
 }

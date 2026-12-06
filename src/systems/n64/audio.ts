@@ -11,9 +11,11 @@ export class N64Audio {
   sampleHash = 0x811c9dc5;
   output: ((left: number, right: number, sampleRate: number) => void) | undefined;
 
+  /** `clockHz`: the region's video clock, which also clocks the DAC. */
   constructor(
     ram: Uint8Array,
     private readonly interrupt: (asserted: boolean) => void,
+    private readonly clockHz: number,
   ) {
     this.ramView = new DataView(ram.buffer, ram.byteOffset, ram.byteLength);
   }
@@ -53,7 +55,7 @@ export class N64Audio {
     }
     const divisor = this.registers[4]! + 1;
     const period = divisor * 93750000;
-    this.phase += cpuTicks * 49656530;
+    this.phase += cpuTicks * this.clockHz;
     while (this.phase >= period && this.queue.length) {
       this.phase -= period;
       const active = this.queue[0]!;
@@ -64,7 +66,7 @@ export class N64Audio {
       this.frames++;
       this.sampleHash = Math.imul((this.sampleHash ^ (left & 65535)) >>> 0, 16777619) >>> 0;
       this.sampleHash = Math.imul((this.sampleHash ^ (right & 65535)) >>> 0, 16777619) >>> 0;
-      this.output?.(left / 32768, right / 32768, 49656530 / divisor);
+      this.output?.(left / 32768, right / 32768, this.clockHz / divisor);
       if (active.cursor === active.length) {
         this.queue.shift();
         this.interrupt(true);
@@ -86,7 +88,7 @@ export class N64Audio {
   }
   ticksUntilEvent(): number {
     return this.queue.length && this.registers[2]! & 1
-      ? Math.ceil(((this.registers[4]! + 1) * 93750000 - this.phase) / 49656530)
+      ? Math.ceil(((this.registers[4]! + 1) * 93750000 - this.phase) / this.clockHz)
       : Infinity;
   }
   restore(state: ReturnType<N64Audio['snapshot']>): void {

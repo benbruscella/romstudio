@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { sha256 } from '../../../../core.js';
 import { repositoryRoot } from '../../../../paths.js';
 import { readN64Rom } from '../../../../media/n64.js';
-import { n64BootFacts, prepareN64Startup } from '../../../../systems/n64/startup.js';
+import { Diagnostic } from '../../../../contracts.js';
+import { N64Recovery } from '../../../../transpiler/n64-recovery.js';
+import { n64BootFacts, prepareN64Startup, runN64Ipl3 } from '../../../../systems/n64/startup.js';
 import { compileVr4300, decodeVr4300 } from '../../../../transpiler/vr4300.js';
 import type { Vr4300Machine } from '../../../../runtime/vr4300.js';
 
@@ -17,7 +19,7 @@ test('DK64 USA boots from recipe facts to its CIC-6105 check on the shared machi
   ) as {
     mediaDirectory: string;
     media: { name: string; sha256: string }[];
-    cartridge: { canonicalSha256: string; gameCode: string };
+    cartridge: { canonicalSha256: string; gameCode: string; cic: string; bootCodeCrc32: string };
     launch: { entryPoint: number };
     hardware: { rdramBytes: number; tvType: string };
   };
@@ -33,6 +35,8 @@ test('DK64 USA boots from recipe facts to its CIC-6105 check on the shared machi
   const cartridge = readN64Rom(raw);
   assert.equal(sha256(cartridge.rom), recipe.cartridge.canonicalSha256);
   assert.equal(cartridge.header.entryPoint, recipe.launch.entryPoint);
+  assert.equal(cartridge.header.bootCodeCrc32.toString(16), recipe.cartridge.bootCodeCrc32);
+  assert.equal(cartridge.header.cic, recipe.cartridge.cic);
 
   const facts = n64BootFacts(recipe);
   assert.deepEqual(facts, {
@@ -40,7 +44,17 @@ test('DK64 USA boots from recipe facts to its CIC-6105 check on the shared machi
     ramBytes: 0x800000,
     tvType: 'NTSC',
     eepromBytes: 0,
+    cic: '6105',
   });
+  // Running its own IPL3 needs the IMEM words the console boot ROM leaves,
+  // which this project does not carry (see runN64Ipl3).
+  const recovery = new N64Recovery();
+  assert.throws(
+    () =>
+      runN64Ipl3(cartridge.rom, facts, { cpuStep: recovery.stepCpu, rspStep: recovery.stepRsp }),
+    (error: Diagnostic) => error.code === 'N64_BOOT_IMEM',
+  );
+
   const system = prepareN64Startup(cartridge.rom, facts);
   assert.equal(system.memory.ram.bytes.length, 0x800000);
   assert.equal(system.memory.read32(0x80000318), 0x800000); // osMemSize
@@ -61,10 +75,11 @@ test('DK64 USA boots from recipe facts to its CIC-6105 check on the shared machi
   while (system.cpu.pc !== 0x80000a04 && system.ticks < 100000) {
     system.step(step);
   }
-  // Current boundary: DK64 reads RDRAM 0x002FE1C0 and, unless it holds the
-  // word the CIC-6105 IPL3 leaves there (0xAD170014), branches to itself
-  // forever. The shared start-up declares IPL3's result instead of running
-  // the cartridge's boot code, so the word is absent. Next step: execute IPL3.
+  // Current boundary from the declared start-up: DK64 reads RDRAM 0x002FE1C0
+  // and, unless it holds the word its CIC-6105 IPL3 leaves there
+  // (0xAD170014), branches to itself forever. Running that IPL3 with the
+  // boot ROM's IMEM words produces it (checked outside the repository, since
+  // the words are console bytes); the declared start-up does not.
   assert.equal(system.cpu.pc, 0x80000a04);
   assert.equal(system.cpu.instructions, 16025);
   assert.equal(system.memory.read32(0xa02fe1c0), 0);

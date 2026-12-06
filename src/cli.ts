@@ -48,7 +48,7 @@ Build and play:
   roms preview [--port 4170]            Serve the existing static site
   roms measure <system/game> [--seconds 20] [--warmup 5] [--query present=immediate]
       Play the built site in Chrome and record frame pacing and audio underruns.
-      Also --route <json>, --polls <n>, --period <ms> (default 40, PAL 25 Hz), --headed, --screenshot <png>,
+      Also --route <json>, --polls <n>, --period <ms> (default: the game's, from guest time), --headed, --screenshot <png>,
       --shots <dir> [--shot-every <polls>] (canvas every N polls), --out <json>,
       --latency <n> (send n key presses and record input-to-picture latency).
   roms route n64/sm64 --plan <plan.json> --out <route.json> [--shots <dir>]
@@ -305,8 +305,8 @@ async function main(): Promise<void> {
       game,
       seconds: number('seconds', 20),
       warmup: number('warmup', 5),
-      // The SM64 package is the European release: 50 Hz video, 25 game frames a second.
-      period: number('period', 40),
+      // Default: the game's own period, measured from guest time.
+      ...(flags.period ? { period: number('period', 0) } : {}),
       ...(route ? { route } : {}),
       ...(flags.query ? { query: flags.query } : {}),
       ...(flags.headed ? { headed: true } : {}),

@@ -1,4 +1,5 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { sm64Hardware } from './fixture.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { Diagnostic, sha256 } from '../../../../core.js';
@@ -290,7 +291,7 @@ export async function prepareSm64Playback(options: Sm64PlaybackOptions = {}) {
       rsp = (await importStaticProgram<RspMachine>(
         liftRsp(JSON.parse(Buffer.from(files['rsp.json']!).toString()) as RspInstruction[]),
       )) as RspProgram,
-      replay = new N64System(media.rom, 0, 512, true);
+      replay = new N64System(media.rom, 0, sm64Hardware, true);
     replay.memory.ram.bytes.set(files['rdram.bin']!);
     replay.memory.signal.memory.set(files['signal.bin']!);
     replay.enableRsp(rsp.step, rsp.prepareLinear, rsp.runLocal);
@@ -350,7 +351,7 @@ export async function prepareSm64Playback(options: Sm64PlaybackOptions = {}) {
     options.onProgress?.(
       'Restoring the explicitly selected earlier title fixture; checking current original/static execution from that state…',
     );
-    native = new N64System(media.rom, 0, 512);
+    native = new N64System(media.rom, 0, sm64Hardware);
     native.memory.ram.bytes.set(fixture.files['rdram.bin']!);
     native.memory.signal.memory.set(fixture.files['signal.bin']!);
     native.restore(
@@ -392,7 +393,7 @@ export async function prepareSm64Playback(options: Sm64PlaybackOptions = {}) {
   } else {
     const cpu = (await importStaticProgram<Vr4300Machine>(programs.cpu)) as Vr4300Program,
       rsp = (await importStaticProgram<RspMachine>(programs.rsp)) as RspProgram;
-    const replay = new N64System(media.rom, 0, 512, true);
+    const replay = new N64System(media.rom, 0, sm64Hardware, true);
     replay.memory.ram.bytes.set(ram);
     replay.memory.signal.memory.set(signal);
     replay.enableRsp(rsp.step, rsp.prepareLinear, rsp.runLocal);

@@ -1,4 +1,5 @@
 import { AspMainTasks } from '../../../../systems/n64/aspmain.js';
+import { sm64Hardware } from './fixture.js';
 import { N64System } from '../../../../systems/n64/system.js';
 import { RspRecovery } from '../../../../transpiler/rsp-recovery.js';
 
@@ -79,7 +80,7 @@ export function compareAudioTask(
     .forEach((word, i) => task.setUint32(0xfc0 + i * 4, word >>> 0, false));
 
   // Original: the boot loader's copies, then IMEM $080 with $at = $FC0.
-  const system = new N64System(new Uint8Array(0), 0),
+  const system = new N64System(new Uint8Array(0), 0, sm64Hardware),
     signal = system.memory.signal;
   system.memory.ram.bytes.set(ram);
   signal.memory.set(dmem);

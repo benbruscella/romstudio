@@ -2,6 +2,7 @@ import { BrowserAudio } from '../../../web/audio.js';
 import { browserKey } from '../../../web/keyboard.js';
 import { deskView } from '../../../web/desk/view.js';
 import type { DeskRun, DeskState, DeskStepKind, DeskTarget } from '../../../web/desk/types.js';
+import { n64AudioHeadroomSeconds } from './protocol.js';
 import type {
   N64DeskRequest,
   N64ExecutionTier,
@@ -26,7 +27,7 @@ if (!context) {
 const play = get<HTMLButtonElement>('play'),
   pause = get<HTMLButtonElement>('pause');
 const status = get('status'),
-  audio = new BrowserAudio(),
+  audio = new BrowserAudio(n64AudioHeadroomSeconds),
   held = new Set<string>();
 let worker: Worker | undefined,
   title: N64WebTitle,
@@ -54,6 +55,7 @@ function deskCall<T>(request: N64DeskRequest): Promise<T> {
     post({ type: 'desk', id, request });
   });
 }
+const rdramRegion = { id: 'rdram', label: 'RDRAM (KSEG0 addresses)', start: 0x80000000, size: 0 };
 const deskTarget: DeskTarget = {
   system: 'n64',
   steps: [
@@ -70,7 +72,8 @@ const deskTarget: DeskTarget = {
     { kind: 'frame', label: 'Frame', title: 'Run to the next VI FullSync' },
   ],
   memory: [
-    { id: 'rdram', label: 'RDRAM (KSEG0 addresses)', start: 0x80000000, size: 0x400000 },
+    // Sized from the cartridge's declared RDRAM when the machine is ready.
+    rdramRegion,
     { id: 'dmem', label: 'RSP DMEM', start: 0, size: 0x1000 },
     { id: 'imem', label: 'RSP IMEM', start: 0, size: 0x1000 },
   ],
@@ -140,12 +143,26 @@ let pendingPixels: Uint8Array | undefined;
 const paced = {
   queue: [] as { pixels: Uint8Array; due: number; marks: N64InputMark[] }[],
   window: [] as number[],
-  period: 40,
+  // The game's own frame period: the median guest time between pictures
+  // (40 ms for a 25 Hz PAL game, 33 ms for 30 Hz NTSC), not a fixed value.
+  deltas: [] as number[],
+  lastGuest: undefined as number | undefined,
 };
+function framePeriod(): number {
+  const sorted = [...paced.deltas].sort((a, b) => a - b);
+  return sorted.length ? Math.min(100, Math.max(10, sorted[sorted.length >> 1]!)) : 40;
+}
 function arrive(pixels: Uint8Array, frameTicks: number, marks: N64InputMark[]): void {
   const guest = frameTicks / 93750,
     needed = performance.now() - guest,
     w = paced.window;
+  if (paced.lastGuest !== undefined && guest > paced.lastGuest) {
+    paced.deltas.push(guest - paced.lastGuest);
+    if (paced.deltas.length > 25) {
+      paced.deltas.shift();
+    }
+  }
+  paced.lastGuest = guest;
   // A load, pause or reset moves the guest clock against the wall clock:
   // start again from this picture rather than waiting or rushing.
   if (w.length && Math.abs(needed - Math.min(...w)) > 500) {
@@ -154,12 +171,24 @@ function arrive(pixels: Uint8Array, frameTicks: number, marks: N64InputMark[]): 
       pendingMarks.push(...frame.marks);
     }
   }
+  const period = framePeriod();
+  if (w.length && needed < Math.min(...w) - period) {
+    // Earlier than any recent picture: the machine banked time during a
+    // level load. Keep the schedule rather than re-anchoring to it.
+    const floor = Math.min(...w);
+    paced.queue.push({
+      pixels,
+      due: guest + Math.min(Math.max(...w), floor + period),
+      marks,
+    });
+    return;
+  }
   w.push(needed);
   if (w.length > 50) {
     w.shift();
   }
   const floor = Math.min(...w),
-    offset = Math.min(Math.max(...w), floor + paced.period);
+    offset = Math.min(Math.max(...w), floor + period);
   paced.queue.push({ pixels, due: guest + offset, marks });
 }
 function presentDue(): void {
@@ -514,6 +543,7 @@ async function start(): Promise<void> {
     if (message.type === 'ready') {
       const first = !ready && !started;
       ready = true;
+      rdramRegion.size = message.ramBytes;
       draw(message.pixels);
       play.disabled = false;
       const automatic = !restart;

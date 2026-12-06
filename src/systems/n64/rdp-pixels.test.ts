@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { syntheticN64Hardware } from './hardware.js';
 import assert from 'node:assert/strict';
 import { N64Memory } from './memory.js';
 import {
@@ -10,7 +11,7 @@ import {
 import type { RdpFragment } from './rdp-triangle.js';
 
 function fixture() {
-  const m = new N64Memory(new Uint8Array(0)),
+  const m = new N64Memory(new Uint8Array(0), syntheticN64Hardware),
     d = m.display;
   d.colorImage = { format: 0, size: 2, width: 4, address: 0x100 };
   d.stateWords[120] = 0xfcffffff;

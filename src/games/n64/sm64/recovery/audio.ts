@@ -1,4 +1,5 @@
 import { Diagnostic, sha256 } from '../../../../core.js';
+import { sm64Hardware } from './fixture.js';
 import type { RspMachine } from '../../../../runtime/rsp.js';
 import { N64System } from '../../../../systems/n64/system.js';
 import { RspRecovery } from '../../../../transpiler/rsp-recovery.js';
@@ -43,7 +44,7 @@ function checkMixer(
   for (const count of [0, 16, 48]) {
     for (const gain of [0, 16384, 32767, -16384, -32768]) {
       onCase?.(`isolated-mixer-${count}-samples-gain-${gain}`);
-      const system = new N64System(new Uint8Array(0), 0),
+      const system = new N64System(new Uint8Array(0), 0, sm64Hardware),
         signal = system.memory.signal;
       signal.memory.set(memory);
       signal.status = 0x41; // Isolated command fixture: halted, interrupt on BREAK.
@@ -95,7 +96,7 @@ export async function verifySm64AudioTask(checkpoint: N64System, command: number
     sp = checkpoint.memory.signal.memory.slice();
   const signalState = checkpoint.memory.signal.snapshot();
   const prepare = () => {
-    const system = new N64System(new Uint8Array(0), 0);
+    const system = new N64System(new Uint8Array(0), 0, sm64Hardware);
     system.memory.ram.bytes.set(ram);
     system.memory.signal.memory.set(sp);
     system.memory.signal.restore(signalState);
