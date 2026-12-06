@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Diagnostic } from '../../contracts.js';
 import { N64Recovery } from '../../transpiler/n64-recovery.js';
 import { syntheticN64Hardware } from './hardware.js';
+import { n64ConsoleMedia, parseN64BootImem } from './console-media.js';
 import { n64BootFacts, runN64Ipl3, type N64BootFacts } from './startup.js';
 
 /** A stand-in boot program: records what the PIF handed it, then jumps to
@@ -66,5 +67,16 @@ test('IPL3 refuses to run without the facts it depends on', () => {
   assert.throws(
     () => n64BootFacts({ launch: { entryPoint: 0x80000400 }, cartridge: { cic: '7101' } }),
     (error: Diagnostic) => error.code === 'N64_CIC',
+  );
+});
+
+test('a local PIF boot IMEM file must match its pinned identity', () => {
+  assert.throws(
+    () => parseN64BootImem(new Uint8Array(n64ConsoleMedia.bootImem.bytes)),
+    (error: Diagnostic) => error.code === 'N64_BOOT_IMEM',
+  );
+  assert.throws(
+    () => parseN64BootImem(new Uint8Array(16)),
+    (error: Diagnostic) => error.code === 'N64_BOOT_IMEM',
   );
 });

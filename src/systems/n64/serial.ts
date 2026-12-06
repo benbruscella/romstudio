@@ -182,6 +182,15 @@ export class N64Serial {
         }
         this.eeprom.set(this.pif.subarray(request + 2, request + 10), block);
         this.pif[response] = 0;
+      } else if (channel === 0 && command === 2 && send === 3 && receive === 33) {
+        // Controller-pak read with no accessory inserted: the controller
+        // returns zeros and an inverted data CRC, which libultra reads as
+        // "no pak" (osMotorInit, osPfsInit probes).
+        this.pif.fill(0, response, response + 32);
+        this.pif[response + 32] = ~n64PakDataCrc(this.pif.subarray(response, response + 32)) & 255;
+      } else if (channel === 0 && command === 3 && send === 35 && receive === 1) {
+        // Controller-pak write with no accessory inserted: inverted data CRC.
+        this.pif[response] = ~n64PakDataCrc(this.pif.subarray(request + 3, request + 35)) & 255;
       } else if (channel === 0 || (channel === 4 && this.eeprom.length)) {
         throw new Vr4300Gap(
           'joybus-command',
@@ -230,4 +239,21 @@ export class N64Serial {
     this.controllerReads = state.controllerReads;
     this.controllerResponse = state.controllerResponse ?? undefined;
   }
+}
+
+/** The CRC-8 (polynomial 0x85) a controller returns over a 32-byte
+ * controller-pak block, as libultra's __osContDataCrc checks it. */
+export function n64PakDataCrc(block: Uint8Array): number {
+  let crc = 0;
+  for (let index = 0; index <= block.length; index++) {
+    const byte = index < block.length ? block[index]! : 0;
+    for (let bit = 7; bit >= 0; bit--) {
+      const carry = crc & 0x80;
+      crc = ((crc << 1) | ((byte >>> bit) & 1)) & 255;
+      if (carry) {
+        crc ^= 0x85;
+      }
+    }
+  }
+  return crc;
 }

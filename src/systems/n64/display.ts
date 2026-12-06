@@ -21,6 +21,12 @@ export class N64Display {
   current = 0;
   status = 0x80; // Declared idle fixture, command buffer ready.
   private startPending = false;
+  /** Words of a packet the RDP had already fetched when START was reloaded.
+   * A producer may wrap its FIFO in the middle of a multiword packet (SM64's
+   * Fast3D flushes 8 bytes at a time, so a texture rectangle can end at the
+   * FIFO's last word); the RDP finishes that packet from the new START. */
+  private carried: number[] = [];
+  private carriedAddress = 0;
   private readonly ramView: DataView;
   readonly stateWords = new Uint32Array(128);
   readonly texture = new N64Texture((kind, message) => this.gap(kind, message));
@@ -100,8 +106,15 @@ export class N64Display {
       this.start = value & 0xfffff8;
       this.startPending = true;
     } else if (offset === 4) {
+      const previousEnd = this.end;
       this.end = value & 0xfffff8;
       if (this.startPending) {
+        if (this.current < previousEnd) {
+          this.carriedAddress = this.current;
+          for (let address = this.current; address < previousEnd; address += 4) {
+            this.carried.push(this.fifoWord(address));
+          }
+        }
         this.current = this.start;
         this.startPending = false;
       }
@@ -145,51 +158,54 @@ export class N64Display {
       this.gap('rdp-range', 'The RDP command range runs backwards; reset START before wrapping.');
     }
     while (this.current < this.end) {
-      const word = (address: number) => {
-        if (this.status & 1) {
-          let value = 0;
-          for (let i = 0; i < 4; i++) {
-            value = (value << 8) | this.signalByte((address + i) & 0xfff);
-          }
-          return value >>> 0;
-        }
-        if (address + 4 > this.ramView.byteLength) {
-          this.gap('rdp-range', 'RDP command bytes exceed installed RDRAM.');
-        }
-
-        return this.ramView.getUint32(address, false);
-      };
-      const high = word(this.current),
-        low = word(this.current + 4);
+      // Packet word `index`: first any words carried across a START reload,
+      // then the FIFO from CURRENT.
+      const carried = this.carried.length,
+        word = (index: number) =>
+          index < carried
+            ? this.carried[index]!
+            : this.fifoWord(this.current + (index - carried) * 4);
+      const high = word(0),
+        low = word(1);
       const opcode = (high >>> 24) & 63,
-        bytes = rdpCommandBytes(opcode);
+        bytes = rdpCommandBytes(opcode),
+        fetched = bytes - carried * 4;
       // END can publish only part of a multiword packet. Keep CURRENT at
       // its header until the producer supplies the remaining words.
-      if (this.end - this.current < bytes) {
+      if (this.end - this.current < fetched) {
         return;
       }
-      for (let offset = 8; offset < bytes; offset += 4) {
-        word(this.current + offset);
+      for (let index = 2; index < bytes / 4; index++) {
+        word(index);
       }
+      const address = carried ? this.carriedAddress : this.current;
       if (opcode >= 8 && opcode <= 15) {
-        this.beforeDraw?.({ address: this.current, opcode, bytes });
-        this.drawTriangle(
-          Array.from({ length: bytes / 4 }, (_, index) => word(this.current + index * 4)),
-        );
+        this.beforeDraw?.({ address, opcode, bytes });
+        this.drawTriangle(Array.from({ length: bytes / 4 }, (_, index) => word(index)));
       } else {
         if (opcode === 0x24 || opcode === 0x25) {
-          this.beforeDraw?.({ address: this.current, opcode, bytes });
+          this.beforeDraw?.({ address, opcode, bytes });
         }
-        this.execute(
-          high,
-          low,
-          bytes > 8 ? word(this.current + 8) : 0,
-          bytes > 8 ? word(this.current + 12) : 0,
-        );
+        this.execute(high, low, bytes > 8 ? word(2) : 0, bytes > 8 ? word(3) : 0);
       }
-      this.commands.push({ address: this.current, high, low });
-      this.current += bytes;
+      this.commands.push({ address, high, low });
+      this.carried = [];
+      this.current += fetched;
     }
+  }
+
+  private fifoWord(address: number): number {
+    if (this.status & 1) {
+      let value = 0;
+      for (let i = 0; i < 4; i++) {
+        value = (value << 8) | this.signalByte((address + i) & 0xfff);
+      }
+      return value >>> 0;
+    }
+    if (address + 4 > this.ramView.byteLength) {
+      this.gap('rdp-range', 'RDP command bytes exceed installed RDRAM.');
+    }
+    return this.ramView.getUint32(address, false);
   }
 
   private execute(high: number, low: number, secondHigh = 0, secondLow = 0): void {
@@ -444,6 +460,8 @@ export class N64Display {
       current: this.current,
       status: this.status,
       startPending: this.startPending,
+      carried: [...this.carried],
+      carriedAddress: this.carriedAddress,
       stateWords: [...this.stateWords],
       commands: this.commands.map((command) => ({ ...command })),
       fills: this.fills.map((fill) => ({ ...fill })),
@@ -465,6 +483,8 @@ export class N64Display {
     this.current = state.current;
     this.status = state.status;
     this.startPending = state.startPending;
+    this.carried = [...(state.carried ?? [])];
+    this.carriedAddress = state.carriedAddress ?? 0;
     this.stateWords.set(state.stateWords);
     this.commands.length = 0;
     for (const command of state.commands) {

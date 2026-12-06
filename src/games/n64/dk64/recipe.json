@@ -25,7 +25,8 @@
   },
   "hardware": {
     "rdramBytes": 8388608,
-    "tvType": "NTSC"
+    "tvType": "NTSC",
+    "eepromBytes": 512
   },
   "launch": {
     "entryPoint": 2147484672,

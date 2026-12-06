@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { N64Memory } from './memory.js';
 import { N64System } from './system.js';
 import { N64Interrupts } from './interrupts.js';
-import { N64Serial } from './serial.js';
+import { N64Serial, n64PakDataCrc } from './serial.js';
 import { N64Audio } from './audio.js';
 import { decodeVr4300, liftVr4300, liftVr4300Pages } from '../../transpiler/vr4300.js';
 import { N64Recovery } from '../../transpiler/n64-recovery.js';
@@ -649,6 +649,57 @@ test('SI DMA exchanges controller commands and EEPROM blocks through PIF RAM', (
   );
   const absent = exchange([0, 1, 3, 0, 0, 0, 0, 0xfe]);
   assert.equal(absent[2]! & 0x80, 0x80);
+});
+
+test('controller-pak commands with no accessory return inverted data CRCs', () => {
+  // libultra's __osContDataCrc, transcribed as an independent oracle.
+  const libultraCrc = (data: number[]) => {
+    let temp = 0;
+    for (const byte of data) {
+      for (let j = 0x80; j; j >>= 1) {
+        temp <<= 1;
+        if (byte & j) {
+          temp = temp & 0x100 ? temp ^ 0x84 : temp + 1;
+        } else if (temp & 0x100) {
+          temp ^= 0x85;
+        }
+      }
+    }
+    for (let i = 0; i < 8; i++) {
+      temp <<= 1;
+      if (temp & 0x100) {
+        temp ^= 0x85;
+      }
+    }
+    return temp & 255;
+  };
+  const rumbleProbe = Array<number>(32).fill(0xfe),
+    counting = Array.from({ length: 32 }, (_, index) => index * 7);
+  for (const block of [rumbleProbe, counting, Array<number>(32).fill(0)]) {
+    assert.equal(n64PakDataCrc(Uint8Array.from(block)), libultraCrc(block));
+  }
+  const ram = new Uint8Array(4096),
+    pif = new Uint8Array(64),
+    serial = new N64Serial(ram, pif, () => {}, 0);
+  const exchange = (request: number[]) => {
+    ram.fill(0, 0x100, 0x140);
+    ram.set(request, 0x100);
+    ram[0x13f] = 1;
+    serial.write(0, 0x100);
+    serial.write(0x10, 0x1fc007c0);
+    serial.advance(512);
+    serial.write(0x18, 0);
+    serial.write(4, 0x1fc007c0);
+    serial.advance(512);
+    serial.write(0x18, 0);
+    return [...ram.subarray(0x100, 0x140)];
+  };
+  // DK64's rumble probe: write 0xFE to pak address 0x8000.
+  const write = exchange([0xff, 35, 1, 3, 0x80, 0x01, ...rumbleProbe, 0xfe]);
+  assert.equal(write[38], ~libultraCrc(rumbleProbe) & 255);
+  const read = exchange([0xff, 3, 33, 2, 0x80, 0x01, ...Array<number>(33).fill(0x55), 0xfe]);
+  assert.deepEqual(read.slice(6, 38), Array<number>(32).fill(0));
+  assert.equal(read[38], 0xff);
 });
 
 test('AI consumes signed stereo samples from a two-entry FIFO at the programmed rate', () => {

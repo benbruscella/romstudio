@@ -162,6 +162,61 @@ test('RDP texture rectangles decode their second word, axes and copy-cycle deriv
   }
 });
 
+test('a packet split by a FIFO wrap finishes from the new START, also across a checkpoint', () => {
+  const setup = [
+      [0xef000000, 0],
+      [0xed000000, 0x00010010],
+      [0xff100003, 0x100],
+      [0xfcffffff, 0xfffcf279],
+      [0xfd100000, 0x800],
+      [0xf5100000, 0x07000000],
+      [0xf3000000, 0x07007800],
+      [0xf5100200, 0x00080200],
+      [0xf2000000, 0x00004004],
+      [0xe500c00c, 0x00004004], // Texture rectangle, first word at the FIFO's end.
+    ],
+    after = [
+      [0, 0x04000400], // Its second word, at the FIFO's start.
+      [0xe9000000, 0],
+    ];
+  const prepared = () => {
+    const memory = new N64Memory(new Uint8Array(0), syntheticN64Hardware);
+    memory.ram.write32(0x800, 0xf80107c1);
+    memory.ram.write32(0x808, 0x003fffff);
+    memory.ram.bytes.fill(0x55, 0x100, 0x120);
+    return memory;
+  };
+  const whole = prepared();
+  submit(whole, [...setup, ...after]);
+  const split = prepared(),
+    put = (memory: N64Memory, at: number, words: number[][]) =>
+      words.forEach(([high, low], i) => {
+        memory.ram.write32(at + i * 8, high!);
+        memory.ram.write32(at + i * 8 + 4, low!);
+      });
+  put(split, 0x400, setup);
+  split.write32(0x04100000, 0x400);
+  split.write32(0x04100004, 0x400 + setup.length * 8);
+  assert.equal(split.display.current, 0x400 + (setup.length - 1) * 8);
+  // A system checkpoint carries RDRAM with the device state.
+  const restored = prepared();
+  restored.ram.bytes.set(split.ram.bytes);
+  restored.display.restore(split.display.snapshot());
+  for (const memory of [split, restored]) {
+    put(memory, 0x300, after);
+    memory.write32(0x04100000, 0x300);
+    memory.write32(0x04100004, 0x310);
+    assert.equal(memory.display.fullSyncs, 1);
+    assert.equal(memory.display.current, 0x310);
+    assert.deepEqual(
+      [...memory.ram.bytes.subarray(0x100, 0x120)],
+      [...whole.ram.bytes.subarray(0x100, 0x120)],
+    );
+  }
+  assert.equal(whole.display.commands.at(-2)?.high, 0xe500c00c);
+  assert.equal(split.display.commands.at(-2)?.address, 0x400 + (setup.length - 1) * 8);
+});
+
 test('a frozen RDP FIFO resumes from a copied checkpoint without sharing mutable state', () => {
   const original = new N64Memory(new Uint8Array(0), syntheticN64Hardware),
     restored = new N64Memory(new Uint8Array(0), syntheticN64Hardware);

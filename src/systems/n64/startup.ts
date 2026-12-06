@@ -34,8 +34,8 @@ export interface N64Ipl3Run {
   /** Executes one original RSP instruction; CIC-6105 IPL3 runs RSP code. */
   rspStep: (rsp: RspMachine) => void;
   /** CIC-6105 only: the words the console's boot ROM leaves in IMEM. Its
-   * IPL3 decrypts an RSP routine with them. They are console bytes, so the
-   * project does not carry them (docs/BUILD.md: no commercial bytes). */
+   * IPL3 decrypts an RSP routine with them. They are console bytes, supplied
+   * locally (readN64BootImem in console-media.ts), never committed. */
   bootImem?: Uint32Array;
   maxInstructions?: number;
 }
@@ -55,7 +55,7 @@ export function runN64Ipl3(cartridge: Uint8Array, facts: N64BootFacts, run: N64I
   if (facts.cic === '6105' && !run.bootImem) {
     throw new Diagnostic(
       'N64_BOOT_IMEM',
-      'CIC-6105 IPL3 decrypts its RSP routine with the words the console boot ROM leaves in IMEM. Those are console bytes and are not part of the project.',
+      'CIC-6105 IPL3 decrypts its RSP routine with the words the console boot ROM leaves in IMEM. Supply them locally at roms/n64/console/pif-boot-imem.bin (docs/ROMS.md).',
     );
   }
   const system = new N64System(cartridge, n64Ipl3.dmemEntry, hardwareOf(facts)),

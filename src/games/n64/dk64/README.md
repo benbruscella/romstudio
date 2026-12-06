@@ -2,20 +2,26 @@
 
 The second N64 cartridge, added under #11 so N64 machine code can be separated from SM64's own facts ([Systems and cartridges](../../../../docs/ARCHITECTURE.md#systems-and-cartridges)).
 
-| Fact                 | Value                                                                         | Evidence                                                                                                                      |
-| -------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Release              | USA, game code NDOE, revision 0                                               | cartridge header                                                                                                              |
-| Image                | 32 MiB, big-endian (`.z64`), SHA-256 `b6347d9f…16ce3`, SHA-1 `cf806ff2…f4a50` | [recipe](recipe.json)                                                                                                         |
-| Boot chip            | CIC 6105                                                                      | CRC32 of the boot code (ROM 0x40–0xFFF) is `98bc2c86`. The same method gives 6102 for SM64 and reproduces SM64's pinned SHA-1 |
-| RDRAM                | 8 MiB (Expansion Pak)                                                         | the release's documented requirement; not yet observed in execution                                                           |
-| Video                | NTSC                                                                          | release region                                                                                                                |
-| Entry                | `0x80000400`                                                                  | cartridge header                                                                                                              |
-| Save type, microcode | not yet verified                                                              |                                                                                                                               |
+| Fact      | Value                                                                         | Evidence                                                                                                                      |
+| --------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Release   | USA, game code NDOE, revision 0                                               | cartridge header                                                                                                              |
+| Image     | 32 MiB, big-endian (`.z64`), SHA-256 `b6347d9f…16ce3`, SHA-1 `cf806ff2…f4a50` | [recipe](recipe.json)                                                                                                         |
+| Boot chip | CIC 6105                                                                      | CRC32 of the boot code (ROM 0x40–0xFFF) is `98bc2c86`. The same method gives 6102 for SM64 and reproduces SM64's pinned SHA-1 |
+| RDRAM     | 8 MiB (Expansion Pak)                                                         | the release's documented requirement; its IPL3 stores the size at `0x800003F0`                                                |
+| Video     | NTSC                                                                          | release region                                                                                                                |
+| Entry     | `0x80000400`                                                                  | cartridge header                                                                                                              |
+| Save      | 4 Kbit EEPROM                                                                 | the release's documented save type; the game sends an EEPROM status request on joybus channel 4 during boot                   |
+| Microcode | not yet identified                                                            |                                                                                                                               |
 
 **Delivery: local.** The recipe pins the image and the tests run where it is installed (`roms/n64/dk64/`). It is not sealed into the CI media bundle or published with the site, because shipping it is the owner's decision ([ROMS.md](../../../../docs/ROMS.md#local-studies)).
 
 ## How far it runs
 
-[`boot.integration.test.ts`](recovery/boot.integration.test.ts) starts the shared N64 machine from the recipe's boot facts ([`startup.ts`](../../../systems/n64/startup.ts)) and runs the original instructions. After 16,025 instructions, DK64 reads RDRAM `0x002FE1C0`. Unless that word is `0xAD170014`, which the CIC-6105 boot program leaves behind, it branches to itself forever. The shared start-up declares what IPL3 does rather than running it, so the word is missing.
+[`boot.integration.test.ts`](recovery/boot.integration.test.ts) checks two starts and asserts exactly where each stops.
 
-Writing the expected word into RDRAM would be guessing another program's effect. The shared machine can now run a cartridge's own IPL3 ([`runN64Ipl3`](../../../systems/n64/startup.ts)). DK64's CIC-6105 boot code first decrypts an RSP routine using the eight words the console boot ROM leaves in IMEM. With those words, run outside the repository, its IPL3 reaches the entry and leaves `0xAD170014` at `0x002FE1C0`, along with the 8 MiB memory size at `0x80000318` and `0x800003F0`. The words are console bytes, which the project does not carry. Until the owner decides how they are supplied, the test asserts that the run refuses without them.
+- **The declared start-up** ([`prepareN64Startup`](../../../systems/n64/startup.ts)) stops after 16,025 instructions. DK64 reads RDRAM `0x002FE1C0` and, unless it holds `0xAD170014`, which the CIC-6105 boot program leaves there, branches to itself forever. Writing that word in would be guessing another program's effect.
+- **Its own IPL3** ([`runN64Ipl3`](../../../systems/n64/startup.ts)) needs the PIF boot IMEM, a local [console input](../../../../docs/ROMS.md#console-inputs); without it the run refuses with `N64_BOOT_IMEM` and that part of the test is skipped. With it:
+  - IPL3 decrypts its RSP routine, loads the game and reaches the entry after 7,765,320 instructions, leaving `0xAD170014` at `0x002FE1C0`.
+  - The game inflates its code and probes for a Rumble Pak. With no accessory the controller returns inverted data CRCs, which libultra reads as "no pak".
+  - It reads the EEPROM status and runs its own RSP microcode.
+  - At instruction 285,144,281 the RDP receives command `0x30`, LoadTLUT (a palette load for colour-indexed textures). The shared RDP grew from SM64's needs and does not draw palettes yet, so the run stops there.

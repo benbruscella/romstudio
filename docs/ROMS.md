@@ -24,6 +24,16 @@ The static build includes required media at `assets/roms/<sha256>.<role>.bin` an
 
 [Donkey Kong 64 — USA](../src/games/n64/dk64/README.md) uses `roms/n64/dk64/Donkey Kong 64 (USA).z64`, a big-endian 32 MiB image needing CIC 6105, NTSC and 8 MiB RDRAM. It is the second N64 cartridge, a local study.
 
+## Console inputs
+
+Some boots depend on bytes the console itself supplies, not the cartridge. They are supplied the same way as media, under ignored `roms/`, and never committed ([BUILD.md](BUILD.md)). Shared system code pins only their size and SHA-256 and refuses a file that does not match.
+
+| Input             | Local path                           | Needed by                                                                                                                              | Pinned in                                                 |
+| ----------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| N64 PIF boot IMEM | `roms/n64/console/pif-boot-imem.bin` | CIC-6105 IPL3 (DK64), which decrypts an RSP routine with them. 32 bytes: the eight big-endian words the PIF boot ROM leaves in SP IMEM | [`console-media.ts`](../src/systems/n64/console-media.ts) |
+
+Without it, running a 6105 IPL3 stops with `N64_BOOT_IMEM`, and tests that need it skip that part.
+
 ## Adding a cartridge or disk
 
 Each system needs at least three games, so machine code can be separated from cartridge facts ([Systems and cartridges](ARCHITECTURE.md#systems-and-cartridges)). To add one:

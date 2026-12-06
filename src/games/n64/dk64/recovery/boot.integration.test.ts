@@ -8,12 +8,13 @@ import { readN64Rom } from '../../../../media/n64.js';
 import { Diagnostic } from '../../../../contracts.js';
 import { N64Recovery } from '../../../../transpiler/n64-recovery.js';
 import { n64BootFacts, prepareN64Startup, runN64Ipl3 } from '../../../../systems/n64/startup.js';
+import { readN64BootImem } from '../../../../systems/n64/console-media.js';
 import { compileVr4300, decodeVr4300 } from '../../../../transpiler/vr4300.js';
-import type { Vr4300Machine } from '../../../../runtime/vr4300.js';
+import { Vr4300Gap, type Vr4300Machine } from '../../../../runtime/vr4300.js';
 
 /** Records how far the shared N64 machine runs Donkey Kong 64 from its
  * recipe's boot facts alone. Update the boundary as the machine grows. */
-test('DK64 USA boots from recipe facts to its CIC-6105 check on the shared machine', async (t) => {
+test('DK64 USA boots from recipe facts through its own IPL3 until the shared RDP stops', async (t) => {
   const recipe = JSON.parse(
     await readFile(join(repositoryRoot, 'src/games/n64/dk64/recipe.json'), 'utf8'),
   ) as {
@@ -43,15 +44,15 @@ test('DK64 USA boots from recipe facts to its CIC-6105 check on the shared machi
     entry: 0x80000400,
     ramBytes: 0x800000,
     tvType: 'NTSC',
-    eepromBytes: 0,
+    eepromBytes: 512,
     cic: '6105',
   });
   // Running its own IPL3 needs the IMEM words the console boot ROM leaves,
-  // which this project does not carry (see runN64Ipl3).
-  const recovery = new N64Recovery();
+  // supplied locally and never committed (docs/ROMS.md).
+  const recovery = new N64Recovery(),
+    steps = { cpuStep: recovery.stepCpu, rspStep: recovery.stepRsp };
   assert.throws(
-    () =>
-      runN64Ipl3(cartridge.rom, facts, { cpuStep: recovery.stepCpu, rspStep: recovery.stepRsp }),
+    () => runN64Ipl3(cartridge.rom, facts, steps),
     (error: Diagnostic) => error.code === 'N64_BOOT_IMEM',
   );
 
@@ -75,12 +76,37 @@ test('DK64 USA boots from recipe facts to its CIC-6105 check on the shared machi
   while (system.cpu.pc !== 0x80000a04 && system.ticks < 100000) {
     system.step(step);
   }
-  // Current boundary from the declared start-up: DK64 reads RDRAM 0x002FE1C0
-  // and, unless it holds the word its CIC-6105 IPL3 leaves there
-  // (0xAD170014), branches to itself forever. Running that IPL3 with the
-  // boot ROM's IMEM words produces it (checked outside the repository, since
-  // the words are console bytes); the declared start-up does not.
+  // The declared start-up stops here: DK64 reads RDRAM 0x002FE1C0 and,
+  // unless it holds the word its CIC-6105 IPL3 leaves there (0xAD170014),
+  // branches to itself forever.
   assert.equal(system.cpu.pc, 0x80000a04);
   assert.equal(system.cpu.instructions, 16025);
   assert.equal(system.memory.read32(0xa02fe1c0), 0);
+
+  const bootImem = await readN64BootImem(repositoryRoot);
+  if (!bootImem) {
+    t.diagnostic('PIF boot IMEM not installed; skipping DK64 IPL3 (docs/ROMS.md).');
+    return;
+  }
+  const booted = runN64Ipl3(cartridge.rom, facts, { ...steps, bootImem });
+  assert.equal(booted.cpu.pc >>> 0, 0x80000400);
+  assert.equal(booted.cpu.instructions, 7765320);
+  assert.equal(booted.memory.read32(0xa02fe1c0) >>> 0, 0xad170014);
+  // From its own IPL3, DK64 inflates its code, probes for a Rumble Pak
+  // (none), reads the EEPROM status, and runs its own RSP microcode until
+  // the RDP receives a command the shared machine does not draw yet.
+  let gap: Vr4300Gap | undefined;
+  try {
+    while (booted.cpu.instructions < 400_000_000) {
+      booted.step(recovery.stepCpu);
+    }
+  } catch (error) {
+    if (!(error instanceof Vr4300Gap)) {
+      throw error;
+    }
+    gap = error;
+  }
+  assert.equal(gap?.kind, 'rdp-command');
+  assert.match(gap.detail, /\$30 /); // LoadTLUT: palettes for CI textures.
+  assert.equal(booted.cpu.instructions, 285144281);
 });
