@@ -18,6 +18,8 @@ export interface CatalogGame {
   entry?: string;
   codeDirectory?: string;
   codeSources?: { id: string; label: string; directory: string }[];
+  /** Checked structured routines (issue #10), shown in Learn beside the code explorer. */
+  structuredRoutines?: string;
   image?: string;
   exportId?: string;
   learning: string;
@@ -177,6 +179,9 @@ export async function buildSite(
             directory: prefix + directory,
           };
         });
+        if (manifest.files['game-code/structured-routines.json']) {
+          routes.add(gameRoute + '/learn/routines');
+        }
         const delivery = gameDelivery(manifest.build.status, options.includeStudies);
         const runtime = delivery.runtime && manifest.build.playable;
         for (const [relative, hash] of Object.entries(manifest.files)) {
@@ -211,6 +216,9 @@ export async function buildSite(
           ...(runtime ? { entry: prefix + 'index.html' } : {}),
           codeDirectory: prefix + 'game-code/',
           ...(codeSources.length ? { codeSources } : {}),
+          ...(manifest.files['game-code/structured-routines.json']
+            ? { structuredRoutines: prefix + 'game-code/structured-routines.json' }
+            : {}),
           ...(manifest.files['reference-final.png']
             ? { image: prefix + 'reference-final.png' }
             : {}),

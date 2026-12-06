@@ -3,6 +3,7 @@ import { NesPlayer, replayNesControls, type RecordedNesControls } from '../syste
 import type { NesLaunch } from '../systems/nes/system.js';
 import { recover, type RecoveryResult } from '../transpiler/recover.js';
 import type { Machine } from '../runtime/mos6502.js';
+import type { Instruction } from '../transpiler/mos6502.js';
 import { Diagnostic, sha256 } from '../core.js';
 import { createHash } from 'node:crypto';
 
@@ -17,9 +18,21 @@ export interface NesAnalysisJob {
   program?: string;
   recording?: RecordedNesControls[];
   captureAudio?: boolean;
+  /** Record machine states at call and system-boundary entries for structured-routine checks. */
+  captureEntries?: boolean;
+}
+/** CPU and memory at a routine entry. `ram` is $0000–$07FF; `cartridge` names an
+ * image of $6000–$FFFF in `windows`, shared by samples with identical mappings. */
+export interface NesEntrySample {
+  address: number;
+  visit: number;
+  cpu: ReturnType<Machine['snapshot']>;
+  ram: string;
+  cartridge: string;
 }
 export interface NesAnalysisResult {
   trace?: RecoveryResult;
+  entries?: { samples: NesEntrySample[]; windows: Record<string, string> };
   inputs: RecordedNesControls[];
   pixels: Uint8Array;
   pcm?: Float32Array;
@@ -112,6 +125,46 @@ serveAnalysis<NesAnalysisJob, NesAnalysisResult>(async (job) => {
     return handled;
   };
   let trace: RecoveryResult | undefined;
+  // Entry samples: the n-th entry to each address, for n in SAMPLE_VISITS.
+  const SAMPLE_VISITS = new Set([1, 2, 3, 5, 10, 30, 100, 300, 1000, 3000, 10000]);
+  const entrySamples: NesEntrySample[] = [],
+    windows: Record<string, string> = {},
+    entryVisits = new Map<number, number>();
+  let previous: Instruction | undefined,
+    afterBoundary = true;
+  const sampleEntry = (instruction: Instruction) => {
+    // Candidate entries: after a system boundary, a call, any jump (tail calls and
+    // indirect dispatch) or an RTS that did not land just after a JSR (a jump
+    // through a pushed address). Samples at addresses that turn out not to be
+    // routine entries are ignored by the study.
+    const entered =
+      afterBoundary ||
+      previous?.mnemonic === 'JSR' ||
+      previous?.mnemonic === 'JMP' ||
+      (previous?.mnemonic === 'RTS' &&
+        player.bus.peek((instruction.address - 3) & 0xffff) !== 0x20);
+    previous = instruction;
+    afterBoundary = false;
+    if (!entered) {
+      return;
+    }
+    const visit = (entryVisits.get(instruction.address) ?? 0) + 1;
+    entryVisits.set(instruction.address, visit);
+    if (!SAMPLE_VISITS.has(visit)) {
+      return;
+    }
+    const image = player.bus.memoryImage().ram;
+    const cartridge = Buffer.from(image.subarray(0x6000));
+    const key = sha256(cartridge);
+    windows[key] ??= cartridge.toString('base64');
+    entrySamples.push({
+      address: instruction.address,
+      visit,
+      cpu: player.machine.snapshot(),
+      ram: Buffer.from(image.subarray(0, 0x800)).toString('base64'),
+      cartridge: key,
+    });
+  };
   if (job.program) {
     let operations = 0;
     while (player.display.frames < job.route.frames) {
@@ -139,7 +192,12 @@ serveAnalysis<NesAnalysisJob, NesAnalysisResult>(async (job) => {
       maxInstructions: 50000000,
       maxVariants: 50000,
       maxBoundaryOperations: 500000,
-      onBoundary: boundary,
+      onBoundary: () => {
+        const handled = boundary();
+        afterBoundary ||= handled;
+        return handled;
+      },
+      ...(job.captureEntries ? { onFetch: sampleEntry } : {}),
     });
     if (trace.stop !== 'checkpoint') {
       throw new Diagnostic(
@@ -175,6 +233,7 @@ serveAnalysis<NesAnalysisJob, NesAnalysisResult>(async (job) => {
   }
   return {
     ...(trace ? { trace } : {}),
+    ...(job.captureEntries ? { entries: { samples: entrySamples, windows } } : {}),
     inputs: player.inputs,
     pixels: player.display.pixels,
     ...(captured ? { pcm: captured } : {}),

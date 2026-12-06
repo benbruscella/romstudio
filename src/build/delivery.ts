@@ -11,6 +11,7 @@ export function gameDelivery(status: string, includeStudies = false) {
         runtime ||
         (relative.startsWith('game-code/') && relative.endsWith('.ts')) ||
         /^game-code\/(?:[a-z0-9-]+\/)?observed-source\.json$/.test(relative) ||
+        relative === 'game-code/structured-routines.json' ||
         /^game-code\/(?:[a-z0-9-]+\/)?observations\/[0-9a-f]{4}\.json$/.test(relative) ||
         relative === 'reference-final.png' ||
         relative.startsWith('learn/')

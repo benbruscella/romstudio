@@ -65,6 +65,8 @@ export async function packageWeb<Manifest extends object>(options: {
   pixels: Uint8Array;
   titleModules: readonly string[];
   learning: { source: string; relative: string }[];
+  /** Checked structured routines for Learn (see analysis/structured-study.ts). */
+  structuredRoutines?: unknown;
 }) {
   const { directory, program } = options,
     sourceDirectory = fileURLToPath(new URL('../', import.meta.url));
@@ -82,6 +84,7 @@ export async function packageWeb<Manifest extends object>(options: {
     'example.json',
     'game-code/shapes.json',
     'game-code/observed-source.json',
+    ...(options.structuredRoutines ? ['game-code/structured-routines.json'] : []),
     'reference-final.png',
     ...options.learning.map((file) => file.relative),
   ];
@@ -103,6 +106,14 @@ export async function packageWeb<Manifest extends object>(options: {
     writeFile(join(directory, 'checkpoint.json'), JSON.stringify(options.checkpoint)),
     writeFile(join(directory, 'example.json'), JSON.stringify(options.inputs)),
     writeFile(join(directory, 'game-code/shapes.json'), JSON.stringify(program.shapes)),
+    ...(options.structuredRoutines
+      ? [
+          writeFile(
+            join(directory, 'game-code/structured-routines.json'),
+            JSON.stringify(options.structuredRoutines),
+          ),
+        ]
+      : []),
     writeFile(
       join(directory, 'game-code/observed-source.json'),
       JSON.stringify({
