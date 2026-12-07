@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Fast3dTasks, fnv1a, type RdpSink } from './fast3d.js';
+import {
+  Fast3dTasks,
+  f3dex2Microcode,
+  fnv1a,
+  type GraphicsMicrocode,
+  type RdpSink,
+} from './fast3d.js';
 import { RdpStreamSink, replayRdpFrame, type RdpFrame } from './rdp-stream.js';
 import type { N64Display } from './display.js';
 import type { RdpPlane, RdpTriangle } from './rdp-triangle.js';
@@ -256,4 +262,85 @@ test('Fast3D clips against the X and Y planes and orders each pass from its ente
     [0.5, 0],
     [0.25, 1],
   ]);
+});
+
+/** F3DEX2 encodings of the same scene: G_MTX $DA (push bit inverted),
+ * G_MOVEMEM $DC viewport, G_GEOMETRYMODE $D9, G_VTX $01, G_TRI1 $05. */
+function f3dex2Scene(): Builder {
+  const b = new Builder();
+  const matrix = (address: number, parameters: number) => {
+    identity.forEach((value, i) => {
+      b.view.setInt16(address + i * 2, value, false);
+      b.view.setUint16(address + 32 + i * 2, 0, false);
+    });
+    b.command(0xda380000 | (parameters ^ 1), address);
+  };
+  matrix(0x2000, 4 | 2); // Projection, load.
+  matrix(0x2040, 2); // Modelview, load.
+  [640, 480, 511, 0, 640, 480, 511, 0].forEach((value, i) =>
+    b.view.setInt16(0x2080 + i * 2, value, false),
+  );
+  b.command(0xdc080008, 0x2080);
+  b.command(0xd9000000, 0x200004); // G_SHADE | G_SHADING_SMOOTH.
+  [
+    [0, 0, 0, 255, 0, 0],
+    [1, 0, 0, 0, 255, 0],
+    [0, 1, 0, 0, 0, 255],
+  ].forEach(([x, y, z, r, g, bl], i) => {
+    const o = 0x3000 + i * 16;
+    b.view.setInt16(o, x!, false);
+    b.view.setInt16(o + 2, y!, false);
+    b.view.setInt16(o + 4, z!, false);
+    b.ram.set([r!, g!, bl!, 255], o + 12);
+  });
+  return b
+    .command(0x01003006, 0x3000) // Three vertices into slots 0-2.
+    .command(0x05000204, 0) // Triangle 0, 1, 2.
+    .command(0xdf000000, 0);
+}
+
+test('F3DEX2 decodes its own encodings into the same planes as Fast3D', () => {
+  const b = f3dex2Scene();
+  const sink = new RecordingSink();
+  const tasks = new Fast3dTasks(b.ram, sink, f3dex2Microcode);
+  assert.equal(tasks.runList(0x1000), true, tasks.stats.lastFallback);
+  assert.equal(sink.triangles.length, 1);
+  const t = sink.triangles[0]!;
+  assert.equal(t.opcode, 0x0c);
+  for (const [x, y, color] of [
+    [160, 120, [255, 0, 0]],
+    [320, 120, [0, 255, 0]],
+    [160, 0, [0, 0, 255]],
+  ] as const) {
+    for (let lane = 0; lane < 3; lane++) {
+      assert.ok(Math.abs(evaluate(t.shade!, t, lane, x, y) - color[lane]!) < 1e-6);
+    }
+  }
+  assert.deepEqual(tasks.work, { commands: 7, vertices: 3, requested: 1, drawn: 1 });
+});
+
+test('a started F3DEX2 task holds its output until complete() and reports its modelled time', () => {
+  const b = f3dex2Scene();
+  // A stand-in microcode image whose fingerprints match this RDRAM.
+  const microcode: GraphicsMicrocode = {
+    ...f3dex2Microcode,
+    text: fnv1a(b.ram, 0x8000, 0x1000),
+    data: fnv1a(b.ram, 0x9000, 0x800),
+  };
+  const dmem = new DataView(new ArrayBuffer(0x1000));
+  dmem.setUint32(0xfc0, 1, false);
+  dmem.setUint32(0xfd0, 0x8000, false);
+  dmem.setUint32(0xfd4, 0x1000, false);
+  dmem.setUint32(0xfd8, 0x9000, false);
+  dmem.setUint32(0xfdc, 0x800, false);
+  dmem.setUint32(0xff0, 0x1000, false);
+  const sink = new RecordingSink();
+  const task = new Fast3dTasks(b.ram, sink, microcode).start(dmem);
+  assert.ok(task);
+  const [base, command, vertex, drawn] = f3dex2Microcode.cost!;
+  assert.equal(task.ticks, Math.ceil((base + command * 7 + vertex * 3 + drawn) * 1.5));
+  assert.equal(sink.triangles.length, 0);
+  task.complete();
+  assert.equal(sink.triangles.length, 1);
+  assert.equal(sink.finished, 1);
 });

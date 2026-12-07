@@ -1012,3 +1012,63 @@ test('RSP DMA wait-loop coalescing stops at the same DMA/interrupt boundary in e
     }
   }
 });
+
+test('a high-level task stays busy for its modelled time, yields on SIG0 and resumes on its restart', () => {
+  const system = new N64System(new Uint8Array(4096), 0, syntheticN64Hardware);
+  system.enableRsp(() => {
+    throw new Error('A busy high-level task must not run RSP instructions.');
+  });
+  const dmem = system.memory.signal.view;
+  let completed = 0;
+  system.enableTaskHandler(() => ({ ticks: 10, complete: () => completed++ }));
+  dmem.setUint32(0xfc0, 1, false);
+  dmem.setUint32(0xfc4, 0, false);
+  system.memory.write32(0x04040010, 0x105); // Clear HALT/BROKE, interrupt on BREAK.
+  for (let i = 0; i < 4; i++) {
+    system.advanceClock();
+  }
+  assert.equal(system.memory.signal.status & 1, 0, 'the RSP reads as running');
+  assert.equal(completed, 0);
+  system.memory.write32(0x04040010, 0x400); // SET_SIG0: the CPU asks for a yield.
+  system.advanceClock();
+  assert.equal(system.memory.signal.status & 0x101, 0x101, 'yielded (SIG1) and halted');
+  assert.equal(completed, 0, 'output waits for the restart');
+  // Another task (audio) may run between the yield and the restart.
+  dmem.setUint32(0xfc0, 2, false);
+  system.enableTaskHandler(() => true);
+  system.memory.write32(0x04040010, 0x105);
+  assert.equal(completed, 0);
+  assert.equal(system.memory.signal.status & 1, 1);
+  // The restart with OS_TASK_YIELDED continues the remaining five ticks.
+  dmem.setUint32(0xfc0, 1, false);
+  dmem.setUint32(0xfc4, 1, false);
+  system.memory.write32(0x04040010, 0x105 | 0x200 | 0x800); // Also clear SIG0/SIG1.
+  for (let i = 0; i < 4; i++) {
+    system.advanceClock();
+  }
+  assert.equal(completed, 0);
+  system.advanceClock();
+  assert.equal(completed, 1);
+  assert.equal(system.memory.signal.status & 0x201, 0x201, 'task done (SIG2) and halted');
+});
+
+test('a snapshot settles a yielded high-level task and its restart completes at once', () => {
+  const system = new N64System(new Uint8Array(4096), 0, syntheticN64Hardware);
+  system.enableRsp(() => {
+    throw new Error('unreachable');
+  });
+  const dmem = system.memory.signal.view;
+  let completed = 0;
+  system.enableTaskHandler(() => ({ ticks: 10, complete: () => completed++ }));
+  dmem.setUint32(0xfc0, 1, false);
+  system.memory.write32(0x04040010, 0x105);
+  system.memory.write32(0x04040010, 0x400);
+  system.advanceClock();
+  const state = system.snapshot();
+  assert.equal(completed, 1, 'the yielded output is delivered');
+  system.restore(state);
+  dmem.setUint32(0xfc4, 1, false);
+  system.memory.write32(0x04040010, 0x105 | 0x200 | 0x800);
+  assert.equal(system.memory.signal.status & 0x201, 0x201);
+  assert.equal(completed, 1);
+});

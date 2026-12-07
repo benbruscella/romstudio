@@ -264,3 +264,18 @@ test('a one-cycle fill rectangle draws its combiner output with exclusive lower-
     ],
   );
 });
+
+test('high-level RDP submissions wait while the RDP is frozen and run when it thaws', () => {
+  const memory = new N64Memory(new Uint8Array(4096), syntheticN64Hardware);
+  const display = memory.display;
+  memory.write32(0x0410000c, 8); // Set FREEZE.
+  display.submit(0x29000000, 0); // FullSync.
+  assert.equal(display.fullSyncs, 0);
+  const held = display.snapshot();
+  memory.write32(0x0410000c, 4); // Clear FREEZE.
+  assert.equal(display.fullSyncs, 1);
+  display.restore(held);
+  assert.equal(display.fullSyncs, 0);
+  memory.write32(0x0410000c, 4);
+  assert.equal(display.fullSyncs, 1, 'held submissions survive a checkpoint');
+});

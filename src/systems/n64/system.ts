@@ -5,6 +5,13 @@ import { RspMachine, type RspProgram } from '../../runtime/rsp.js';
 
 /** Play-tier compiled CPU block: (machine, register words, RDRAM) → retired
  * instructions, or 0 when it did not run. See transpiler/vr4300-blocks.ts. */
+/** A play-tier RSP task interpreted when it starts; complete() delivers its
+ * output once `ticks` CPU ticks of modelled microcode time have passed. */
+export interface HighLevelTask {
+  readonly ticks: number;
+  complete(): void;
+}
+
 export type Vr4300Block = (cpu: Vr4300Machine, words: Int32Array, ram: DataView) => number;
 
 /** Functional N64 bring-up machine. One executed instruction advances one
@@ -17,7 +24,16 @@ export class N64System {
   private signalStep: ((machine: RspMachine) => void) | undefined;
   private signalLinear: RspProgram['prepareLinear'];
   private signalLocal: RspProgram['runLocal'];
-  private taskHandler: ((dmem: DataView) => boolean) | undefined;
+  private taskHandler: ((dmem: DataView) => boolean | HighLevelTask) | undefined;
+  /** A high-level task still inside its modelled RSP time. */
+  private highLevelTask: HighLevelTask | undefined;
+  private highLevelRemaining = 0;
+  /** A high-level task that yielded, awaiting its OS_TASK_YIELDED restart. */
+  private yieldedTask: HighLevelTask | undefined;
+  private yieldedRemaining = 0;
+  /** A yielded high-level task already delivered (by a snapshot): its
+   * restart completes at once. Architectural for play-tier checkpoints. */
+  private yieldedDelivered = false;
   private signalPhase = 0;
   private pendingSignalInstruction = false;
   private deviceTicks = 0;
@@ -99,12 +115,40 @@ export class N64System {
     this.signalLocal = local;
     this.memory.signal.onStart = () => {
       const signal = this.memory.signal;
-      if (this.taskHandler?.(signal.view)) {
-        // The microcode would finish by setting SIG2 (task done) and executing
-        // BREAK, which halts the RSP and raises the SP interrupt if enabled.
-        signal.status |= 0x200;
-        signal.break();
-        this.executionStats.highLevelTasks++;
+      const restart = (signal.view.getUint32(0xfc4, false) & 1) !== 0;
+      if (this.yieldedDelivered) {
+        this.yieldedDelivered = false;
+        if (restart) {
+          this.finishHighLevelTask();
+          return;
+        }
+      }
+      if (this.yieldedTask && restart) {
+        // The restarted yielded task continues its remaining modelled time.
+        this.highLevelTask = this.yieldedTask;
+        this.highLevelRemaining = this.yieldedRemaining;
+        this.yieldedTask = undefined;
+        return;
+      }
+      if (this.yieldedTask && signal.view.getUint32(0xfc0, false) === 1) {
+        // A fresh graphics task replaced the yielded one (other tasks, such
+        // as audio, run between a yield and its restart): deliver its output.
+        const yielded = this.yieldedTask;
+        this.yieldedTask = undefined;
+        yielded.complete();
+      }
+      const task = this.taskHandler?.(signal.view);
+      if (typeof task === 'object' && task.ticks > 0) {
+        // The RSP stays busy (not halted) for the microcode's modelled time.
+        this.highLevelTask = task;
+        this.highLevelRemaining = task.ticks;
+        return;
+      }
+      if (task) {
+        if (typeof task === 'object') {
+          task.complete();
+        }
+        this.finishHighLevelTask();
         return;
       }
       this.rsp.enter(signal.pc);
@@ -112,9 +156,55 @@ export class N64System {
   }
 
   /** Play tier only: a high-level implementation may complete a whole RSP
-   * task when it starts. Returning false runs the original microcode. */
-  enableTaskHandler(handler: ((dmem: DataView) => boolean) | undefined): void {
+   * task when it starts (true), or after the microcode's modelled time (a
+   * HighLevelTask). Returning false runs the original microcode. */
+  enableTaskHandler(handler: ((dmem: DataView) => boolean | HighLevelTask) | undefined): void {
     this.taskHandler = handler;
+  }
+
+  /** The microcode would finish by setting SIG2 (task done) and executing
+   * BREAK, which halts the RSP and raises the SP interrupt if enabled. */
+  private finishHighLevelTask(): void {
+    const signal = this.memory.signal;
+    signal.status |= 0x200;
+    signal.break();
+    this.executionStats.highLevelTasks++;
+  }
+
+  /** The CPU asked the RSP to yield (SIG0): the microcode would save its
+   * state, set SIG1 (yielded) and BREAK. Its output waits for the restart. */
+  private yieldHighLevelTask(): void {
+    if (this.batchDevices) {
+      this.flushDevices();
+    }
+    this.yieldedTask = this.highLevelTask;
+    this.yieldedRemaining = this.highLevelRemaining;
+    this.highLevelTask = undefined;
+    this.highLevelRemaining = 0;
+    this.memory.signal.status |= 0x100;
+    this.memory.signal.break();
+  }
+
+  /** Commit a pending high-level task when its time has passed or a
+   * snapshot settles it. */
+  private settleHighLevelTask(): void {
+    if (this.yieldedTask) {
+      const yielded = this.yieldedTask;
+      this.yieldedTask = undefined;
+      this.yieldedDelivered = true;
+      yielded.complete();
+    }
+    const task = this.highLevelTask;
+    if (!task) {
+      return;
+    }
+    this.highLevelTask = undefined;
+    this.highLevelRemaining = 0;
+    if (this.batchDevices) {
+      this.flushDevices();
+    }
+    task.complete();
+    this.finishHighLevelTask();
   }
 
   step(operation: (cpu: Vr4300Machine) => void): void {
@@ -182,7 +272,7 @@ export class N64System {
     this.advanceDevices(ticks);
     let phase = this.signalPhase + 2 * ticks;
     while (phase >= 3) {
-      if ((this.memory.signal.status & 1) !== 0 || !this.signalStep) {
+      if ((this.memory.signal.status & 1) !== 0 || !this.signalStep || this.highLevelTask) {
         // A halted RSP retires nothing: only the phase carries forward.
         phase %= 3;
         break;
@@ -270,8 +360,10 @@ export class N64System {
     if (this.batchDevices) {
       this.flushDevices();
     }
-    const active = (this.memory.signal.status & 1) === 0 && !!this.signalStep;
+    const active =
+      (this.memory.signal.status & 1) === 0 && !!this.signalStep && !this.highLevelTask;
     const event = Math.min(
+      this.highLevelTask ? Math.max(1, this.highLevelRemaining) : Infinity,
       this.cpu.control.ticksUntilCompare(),
       this.memory.peripheral.ticksUntilEvent(),
       this.memory.serial.ticksUntilEvent(),
@@ -385,7 +477,7 @@ export class N64System {
     this.signalPhase += 2;
     if (this.signalPhase >= 3) {
       this.signalPhase -= 3;
-      if ((this.memory.signal.status & 1) === 0 && this.signalStep) {
+      if ((this.memory.signal.status & 1) === 0 && this.signalStep && !this.highLevelTask) {
         // A debugger stop or backend gap can interrupt the RSP after the
         // CPU and devices advanced. Retain that exact continuation so resume
         // never executes the CPU twice or skips the pending RSP instruction.
@@ -401,6 +493,18 @@ export class N64System {
    * the elapsed time before observing or changing device state. RSP execution
    * still occurs at the original 2:3 clock phase on every ordinary tick. */
   private advanceDevices(ticks: number): void {
+    this.advanceDeviceClocks(ticks);
+    if (this.highLevelTask) {
+      this.highLevelRemaining -= ticks;
+      if (this.highLevelRemaining <= 0) {
+        this.settleHighLevelTask();
+      } else if ((this.memory.signal.status & 0x80) !== 0) {
+        this.yieldHighLevelTask();
+      }
+    }
+  }
+
+  private advanceDeviceClocks(ticks: number): void {
     this.cpu.control.advance(ticks);
     if (!this.batchDevices) {
       this.advanceDeviceGroup(ticks);
@@ -451,6 +555,7 @@ export class N64System {
   }
 
   snapshot() {
+    this.settleHighLevelTask();
     if (this.batchDevices) {
       this.flushDevices();
     }
@@ -463,11 +568,15 @@ export class N64System {
       rsp: this.rsp.snapshot(),
       signalPhase: this.signalPhase,
       pendingSignalInstruction: this.pendingSignalInstruction,
+      yieldedDelivered: this.yieldedDelivered,
     };
   }
   /** Restore architectural/device state after installing matching cartridge,
    * EEPROM, RDRAM and SP bytes. Execution callbacks remain caller-owned. */
   restore(state: ReturnType<N64System['snapshot']>): void {
+    this.yieldedTask = undefined;
+    this.highLevelTask = undefined;
+    this.highLevelRemaining = 0;
     this.deviceTicks = 0;
     this.deviceDeadline = 0;
     this.cpu.restore(state.cpu);
@@ -478,5 +587,6 @@ export class N64System {
     this.synchronousExceptions = state.synchronousExceptions;
     this.signalPhase = state.signalPhase;
     this.pendingSignalInstruction = state.pendingSignalInstruction;
+    this.yieldedDelivered = state.yieldedDelivered ?? false;
   }
 }

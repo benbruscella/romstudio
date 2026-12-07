@@ -66,6 +66,8 @@ export class N64Display {
   modeLow = 0;
   fillColor = 0;
   fullSyncs = 0;
+  /** Play-tier submissions held while the RDP is frozen. */
+  private held: (readonly number[] | RdpTriangle)[] = [];
 
   constructor(
     ram: Uint8Array,
@@ -150,6 +152,9 @@ export class N64Display {
   private consume(): void {
     if ((this.status & 2) !== 0) {
       return;
+    }
+    if (this.held.length) {
+      this.drainHeld();
     }
     if (this.current !== this.end && (this.status & 4) !== 0) {
       this.gap('rdp-flush', 'Flushing an active command range is not implemented.');
@@ -340,13 +345,34 @@ export class N64Display {
   /** Play tier: executes one non-triangle RDP command supplied directly by a
    * high-level microcode implementation, without an RDRAM command buffer. */
   submit(high: number, low: number, secondHigh = 0, secondLow = 0): void {
+    if (this.status & 2 || this.held.length) {
+      this.held.push([high, low, secondHigh, secondLow]);
+      return;
+    }
     this.execute(high, low, secondHigh, secondLow);
   }
 
   /** Play tier: draws a triangle whose coefficients a high-level microcode
    * implementation computed, through the same rasterizer and pixel pipeline. */
   submitTriangle(triangle: RdpTriangle): void {
+    if (this.status & 2 || this.held.length) {
+      this.held.push(triangle);
+      return;
+    }
     this.drawDecodedTriangle(triangle);
+  }
+
+  /** High-level submissions wait while the RDP is frozen (DPC status), as
+   * FIFO commands do; they run in order when it thaws. */
+  private drainHeld(): void {
+    while (this.held.length && (this.status & 2) === 0) {
+      const operation = this.held.shift()!;
+      if (Array.isArray(operation)) {
+        this.execute(operation[0]!, operation[1]!, operation[2]!, operation[3]!);
+      } else {
+        this.drawDecodedTriangle(operation as RdpTriangle);
+      }
+    }
   }
 
   private drawTriangle(words: number[]): void {
@@ -515,6 +541,7 @@ export class N64Display {
       texture: this.texture.snapshot(),
       pixels: this.pixels.snapshot(),
       triangles: this.triangles.map((triangle) => ({ ...triangle })),
+      held: [...this.held],
     };
   }
 
@@ -548,5 +575,6 @@ export class N64Display {
     for (const triangle of state.triangles) {
       this.triangles.push({ ...triangle });
     }
+    this.held = [...(state.held ?? [])];
   }
 }
