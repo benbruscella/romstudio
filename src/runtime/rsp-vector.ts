@@ -1,7 +1,12 @@
 import { rspReciprocal, rspReciprocalSquareRoot } from './rsp-reciprocal.js';
 
 export type RspMultiplyKind =
-  'fractional' | 'unsigned-high' | 'signed-unsigned' | 'unsigned-signed' | 'signed-high';
+  | 'fractional'
+  | 'unsigned-fractional'
+  | 'unsigned-high'
+  | 'signed-unsigned'
+  | 'unsigned-signed'
+  | 'signed-high';
 
 /** RSP vectors use eight logical 16-bit lanes. Byte element zero is the high
  * byte of lane zero, regardless of the JavaScript host's byte order. */
@@ -115,7 +120,8 @@ export class RspVector {
       }
     }
     const lowResult = kind === 'unsigned-high' || kind === 'unsigned-signed',
-      initial = kind === 'fractional' ? 32768 : 0;
+      unsignedFraction = kind === 'unsigned-fractional',
+      initial = kind === 'fractional' || unsignedFraction ? 32768 : 0;
     for (let lane = 0; lane < 8; lane++) {
       const a = registers[leftBase + lane]!,
         b = broadcast
@@ -126,7 +132,7 @@ export class RspVector {
         signedA = (a << 16) >> 16,
         signedB = (b << 16) >> 16;
       const product =
-        kind === 'fractional'
+        kind === 'fractional' || unsignedFraction
           ? signedA * signedB * 2
           : kind === 'unsigned-high'
             ? Math.floor((a * b) / 65536)
@@ -143,6 +149,15 @@ export class RspVector {
       }
       this.accumulator[lane] = value;
       const upper = Math.floor(value / 65536);
+      if (unsignedFraction) {
+        // VMULU/VMACU: negative accumulators clamp to zero; otherwise the
+        // middle slice saturates when its sign bit differs from the high one.
+        const high = Math.floor(value / 2 ** 32),
+          middle = upper & 65535;
+        registers[destinationBase + lane] =
+          high < 0 ? 0 : (high ^ middle) & 0x8000 ? 65535 : middle;
+        continue;
+      }
       registers[destinationBase + lane] = lowResult
         ? upper < -32768
           ? 0

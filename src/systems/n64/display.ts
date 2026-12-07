@@ -223,6 +223,7 @@ export class N64Display {
       case 0x2f:
         this.modeHigh = high & 0xffffff;
         this.modeLow = low;
+        this.texture.tlut = (high >>> 14) & 3;
         break;
       case 0x2d:
         if ((high & 0x3003) !== 0 || (low & 0x03003003) !== 0) {
@@ -255,6 +256,12 @@ export class N64Display {
         break;
       case 0x33:
         this.texture.loadBlock(high, low, this.ramView);
+        break;
+      case 0x30:
+        this.texture.loadTlut(high, low, this.ramView);
+        break;
+      case 0x34:
+        this.texture.loadTile(high, low, this.ramView);
         break;
       case 0x37:
         this.fillColor = low;
@@ -351,9 +358,10 @@ export class N64Display {
     if (cycle > 1) {
       this.gap('rdp-triangle-cycle', 'Triangles require a one- or two-cycle pixel pipeline.');
     }
-    if (triangle.level !== 0 || (this.modeHigh & 0x70000) !== 0) {
-      this.gap('rdp-texture-lod', 'Detail/sharpen/mipmap texture sampling is not implemented.');
-    }
+    // Approximation: with texture LOD enabled (mipmap, detail or sharpen)
+    // every pixel samples the triangle's base tile with an LOD fraction of
+    // zero, which is exact only where the texture is magnified. Per-pixel
+    // level selection from texel derivatives is not implemented.
     if (triangle.yh > triangle.ym || triangle.ym > triangle.yl) {
       this.gap('rdp-triangle-edges', 'Triangle Y edges are not ordered.');
     }
@@ -376,7 +384,40 @@ export class N64Display {
     });
   }
 
+  /** One- and two-cycle FillRectangle: an untextured rectangle through the
+   * combiner and blender, with exclusive 10.2 lower-right edges like a
+   * textured rectangle and no shade (shade inputs are zero). */
+  private combinedRectangle(high: number, low: number): void {
+    const left = ((low >>> 12) & 4095) / 4,
+      top = (low & 4095) / 4,
+      right = ((high >>> 12) & 4095) / 4,
+      bottom = (high & 4095) / 4,
+      span = this.span,
+      writer = this.pixels.prepare(this, 0);
+    span.textured = false;
+    span.depth = false;
+    span.dz = 0;
+    span.left = Math.max(this.clip.left, Math.ceil(left));
+    span.right = Math.min(this.colorImage.width, this.clip.right, Math.ceil(right));
+    for (
+      let y = Math.max(this.clip.top, Math.ceil(top));
+      y < Math.min(this.clip.bottom, Math.ceil(bottom));
+      y++
+    ) {
+      span.y = y;
+      for (let x = span.left; x < span.right; x++) {
+        span.coverage[x] = 8;
+        span.values.fill(0, x * 8, x * 8 + 8);
+      }
+      writer.write(span);
+    }
+  }
+
   private fillRectangle(high: number, low: number): void {
+    if (((this.modeHigh >>> 20) & 3) < 2) {
+      this.combinedRectangle(high, low);
+      return;
+    }
     if (((this.modeHigh >>> 20) & 3) !== 3 || high & 0x3003 || low & 0x3003) {
       this.gap('rdp-fill-cycle', 'Only integer rectangles in fill cycle are implemented.');
     }

@@ -684,10 +684,14 @@ export class Fast3dTasks {
       out[o + S] = s * this.textureScaleS;
       out[o + T] = t * this.textureScaleT;
       if (fog) {
-        const ndc = cw > 0 ? cz / cw : cz >= 0 ? 1 : -1;
-        out[o + A] = Math.max(0, Math.min(255, ndc * this.fogMultiplier + this.fogOffset));
+        out[o + A] = this.fogAlpha(cz, cw);
       }
     }
+  }
+
+  private fogAlpha(cz: number, cw: number): number {
+    const ndc = cw > 0 ? cz / cw : cz >= 0 ? 1 : -1;
+    return Math.max(0, Math.min(255, ndc * this.fogMultiplier + this.fogOffset));
   }
 
   /** G_CULLDL ends the list when every listed vertex lies outside the same
@@ -831,6 +835,11 @@ export class Fast3dTasks {
         o = produced++ * attributes;
       for (let k = 0; k < attributes; k++) {
         output[o + k] = input[a + k]! + (input[b + k]! - input[a + k]!) * t;
+      }
+      // Fast3D finishes a new vertex with its ordinary vertex code, which
+      // computes fog from the vertex's own depth rather than interpolating.
+      if (this.geometry & geometryFog && this.geometry & geometrySmooth) {
+        output[o + A] = this.fogAlpha(output[o + Z]!, output[o + W]!);
       }
     };
     intersect(enter + count - 1, enter);

@@ -804,6 +804,29 @@ test('SP DMA preserves the selected memory bank, stride, busy bits and semaphore
   assert.throws(() => memory.write32(0x04040010, 1), /starting RSP microcode/);
 });
 
+test('a finishing SP DMA keeps addresses already written for the next transfer', () => {
+  const memory = new N64Memory(new Uint8Array(4096), syntheticN64Hardware);
+  memory.ram.bytes.set([1, 2, 3, 4, 5, 6, 7, 8], 0x100);
+  memory.ram.bytes.set([9, 10, 11, 12, 13, 14, 15, 16], 0x200);
+  memory.write32(0x04040000, 0x40);
+  memory.write32(0x04040004, 0x100);
+  memory.write32(0x04040008, 7);
+  // The next transfer's DMEM address is written while the first is active.
+  memory.write32(0x04040000, 0x920);
+  memory.signal.advance(10);
+  assert.equal(memory.read32(0x04040000), 0x920);
+  memory.write32(0x04040004, 0x200);
+  memory.write32(0x04040008, 7);
+  memory.signal.advance(10);
+  assert.deepEqual(
+    [...memory.signal.memory.subarray(0x920, 0x928)],
+    [9, 10, 11, 12, 13, 14, 15, 16],
+  );
+  // With no address written, a finished transfer leaves its end addresses.
+  assert.equal(memory.read32(0x04040000), 0x928);
+  assert.equal(memory.read32(0x04040004), 0x208);
+});
+
 test('the coupled RSP clock retires two instructions per three CPU ticks and BREAK reaches MI', async () => {
   const system = new N64System(new Uint8Array(4096), 0, syntheticN64Hardware);
   const words = [0x24010007, 0x24210001, 13]; // ADDIU r1,0,7; ADDIU r1,r1,1; BREAK

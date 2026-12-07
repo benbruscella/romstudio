@@ -243,3 +243,24 @@ test('a frozen RDP FIFO resumes from a copied checkpoint without sharing mutable
   assert.deepEqual(restored.display.snapshot(), original.display.snapshot());
   assert.deepEqual(restored.ram.bytes, original.ram.bytes);
 });
+
+test('a one-cycle fill rectangle draws its combiner output with exclusive lower-right edges', () => {
+  const memory = new N64Memory(new Uint8Array(0), syntheticN64Hardware);
+  memory.ram.bytes.fill(0x55, 0x100, 0x128);
+  submit(memory, [
+    [0xef000000, 0], // One cycle, no blending.
+    [0xed000000, 0x0001400c], // Scissor 5×3.
+    [0xff100004, 0x100], // RGBA16, five pixels per row.
+    [0xfcffffff, 0xfffdf6fb], // Combine to the primitive color.
+    [0xfa000000, 0xff0000ff], // Red.
+    [0xf600c008, 0x00004004], // (1,1) to (3,2), lower-right exclusive.
+    [0xe9000000, 0],
+  ]);
+  assert.deepEqual(
+    Array.from({ length: 15 }, (_, i) => memory.ram.read16(0x100 + i * 2)),
+    [
+      0x5555, 0x5555, 0x5555, 0x5555, 0x5555, 0x5555, 0xf801, 0xf801, 0x5555, 0x5555, 0x5555,
+      0x5555, 0x5555, 0x5555, 0x5555,
+    ],
+  );
+});

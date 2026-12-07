@@ -222,3 +222,29 @@ test('guarded native double operations match exact BigInt arithmetic, flags and 
   assert.ok(fast.executionStats.exact > 100);
   assert.equal(exact.executionStats.nativeDouble, 0);
 });
+
+test('FS flushes a denormal result unless the underflow or inexact enable is set', () => {
+  const fail = (detail = 'unavailable'): never => {
+    throw Error(detail);
+  };
+  const fpu = new Vr4300Fpu(
+    () => 0x24000000,
+    () => fail(),
+    fail,
+    fail,
+  );
+  const tiny = 0x37e99c0000000000n; // ≈ 9.4e-39: a denormal once rounded to single.
+  // Divide-by-zero and invalid enables, as Donkey Kong 64 runs, do not trap.
+  fpu.control = 0x01000c00;
+  fpu.setDoubleword(2, tiny);
+  fpu.setWord(4, 0xdeadbeef);
+  fpu.execute('CVT.S.D', 4, 2, 0);
+  assert.equal(fpu.word(4), 0);
+  assert.equal((fpu.control >>> 12) & 63, 3, 'underflow and inexact causes');
+  assert.equal(fpu.control & 0x0c, 0x0c, 'underflow and inexact flags');
+  for (const enable of [0x100, 0x80]) {
+    fpu.control = 0x01000000 | enable;
+    assert.throws(() => fpu.execute('CVT.S.D', 4, 2, 0));
+    assert.equal((fpu.control >>> 12) & 63, 0x20, 'unimplemented operation');
+  }
+});

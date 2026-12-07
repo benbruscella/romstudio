@@ -201,7 +201,9 @@ export class Vr4300Fpu {
     let flags = Number(rounded.inexact) | (rounded.overflow ? 4 : 0);
     let bits = rounded.bits;
     if (rounded.underflow) {
-      if ((this.control & 0x01000000) === 0 || (this.control & 0xa00) !== 0) {
+      // FS flushes a denormal result only while the underflow and inexact
+      // enables are clear; any other combination traps as unimplemented.
+      if ((this.control & 0x01000000) === 0 || (this.control & 0x180) !== 0) {
         this.unimplemented('VR4300 underflow requires a software exception with this FCSR.');
       }
       const format = this.format(name);

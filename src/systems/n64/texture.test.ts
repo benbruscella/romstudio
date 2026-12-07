@@ -156,7 +156,8 @@ test('RDP rejected loads do not mutate TMEM, and restored texture state owns its
   const before = texture.snapshot();
   assert.throws(() => texture.loadBlock(0xf3000000, 0x0701f000, ram), /rdp-texture-range/);
   assert.deepEqual(texture.snapshot(), before);
-  assert.throws(() => texture.loadBlock(0xf3001000, 0x07007000, ram), /zero S\/T origin/);
+  // A nonzero origin offsets the source: these eight texels from texel 1 overrun.
+  assert.throws(() => texture.loadBlock(0xf3001000, 0x07008000, ram), /rdp-texture-range/);
   texture.setImage(0xfd100000, 2);
   assert.throws(() => texture.loadBlock(0xf3000000, 0x07003000, ram), /eight-byte-aligned source/);
   texture.setImage(0xfd100000, 0);
@@ -345,4 +346,52 @@ test('packed texture filtering matches the scalar sampler across formats, shifts
       );
     }
   }
+});
+
+test('RDP LoadTLUT fills all four banks and colour-indexed texels read RGBA16 or IA16 palettes', () => {
+  const texture = fixture(),
+    ram = new DataView(new ArrayBuffer(64));
+  [0xf801, 0x07c1, 0x003f, 0xffff].forEach((entry, index) => ram.setUint16(index * 2, entry));
+  [0x0001, 0x0002].forEach((entry, index) => ram.setUint16(16 + index * 2, entry));
+  texture.setImage(0xfd10000f, 0);
+  texture.setTile(0xf5100100, 0x07000000); // Palette 0 at TMEM word 256.
+  texture.loadTlut(0xf0000000, 0x0700c000, ram);
+  assert.deepEqual([...texture.bytes.subarray(2048, 2056)], [0xf8, 1, 0xf8, 1, 0xf8, 1, 0xf8, 1]);
+  texture.setImage(0xfd10000f, 16);
+  texture.setTile(0xf5100110, 0x06000000); // Palette 1, sixteen entries higher.
+  texture.loadTlut(0xf0000000, 0x06004000, ram);
+  texture.bytes.set([3, 2, 1, 0], 0);
+  texture.bytes.set([0x10], 8);
+  texture.setTile(0xf5480200, 0); // CI8.
+  texture.setSize(0xf2000000, 0x0001c000);
+  texture.setTile(0xf5400201, 0x01100000); // CI4 at word 1, palette 1.
+  texture.setSize(0xf2000000, 0x0101c000);
+  texture.tlut = 2;
+  assert.deepEqual(texture.sample(0, 0, 0), [255, 255, 255, 255]);
+  assert.deepEqual(texture.sample(0, 32, 0), [0, 0, 255, 255]);
+  assert.deepEqual(texture.sample(0, 96, 0), [255, 0, 0, 255]);
+  assert.equal(texture.prepare(0, false)(64, 0) >>> 0, 0x00ff00ff);
+  assert.equal(texture.prepare(1, false)(0, 0) >>> 0, 0x00000800);
+  assert.deepEqual(texture.sample(1, 32, 0), [0, 0, 0, 255]);
+  texture.tlut = 3;
+  assert.deepEqual(texture.sample(0, 96, 0), [0xf8, 0xf8, 0xf8, 1]);
+});
+
+test('RDP LoadTile copies a rectangle by line stride and splits 32-bit texels across TMEM halves', () => {
+  const texture = fixture(),
+    ram = new DataView(Uint8Array.from({ length: 64 }, (_, i) => i).buffer);
+  texture.setImage(0xfd880007, 0); // I8, eight texels wide.
+  texture.setTile(0xf5880200, 0x07000000);
+  texture.loadTile(0xf4000004, 0x0701c008, ram); // Columns 0-7 of rows 1-2.
+  assert.deepEqual(
+    [...texture.bytes.subarray(0, 16)],
+    [8, 9, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 16, 17, 18, 19],
+  );
+  assert.deepEqual([texture.tiles[7]!.tl, texture.tiles[7]!.th], [4, 8]);
+  texture.setImage(0xfd180001, 0); // RGBA32, two texels wide.
+  texture.setTile(0xf5180200, 0x07000000);
+  texture.loadTile(0xf4000000, 0x07004000, ram);
+  assert.deepEqual([...texture.bytes.subarray(0, 4)], [0, 1, 4, 5]);
+  assert.deepEqual([...texture.bytes.subarray(2048, 2052)], [2, 3, 6, 7]);
+  assert.deepEqual(texture.sample(7, 32, 0), [4, 5, 6, 7]);
 });

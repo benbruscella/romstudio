@@ -10,11 +10,11 @@ import { N64Recovery } from '../../../../transpiler/n64-recovery.js';
 import { n64BootFacts, prepareN64Startup, runN64Ipl3 } from '../../../../systems/n64/startup.js';
 import { readN64BootImem } from '../../../../systems/n64/console-media.js';
 import { compileVr4300, decodeVr4300 } from '../../../../transpiler/vr4300.js';
-import { Vr4300Gap, type Vr4300Machine } from '../../../../runtime/vr4300.js';
+import type { Vr4300Machine } from '../../../../runtime/vr4300.js';
 
 /** Records how far the shared N64 machine runs Donkey Kong 64 from its
  * recipe's boot facts alone. Update the boundary as the machine grows. */
-test('DK64 USA boots from recipe facts through its own IPL3 until the shared RDP stops', async (t) => {
+test('DK64 USA boots from recipe facts through its own IPL3 and draws the opening logo', async (t) => {
   const recipe = JSON.parse(
     await readFile(join(repositoryRoot, 'src/games/n64/dk64/recipe.json'), 'utf8'),
   ) as {
@@ -93,20 +93,15 @@ test('DK64 USA boots from recipe facts through its own IPL3 until the shared RDP
   assert.equal(booted.cpu.instructions, 7765320);
   assert.equal(booted.memory.read32(0xa02fe1c0) >>> 0, 0xad170014);
   // From its own IPL3, DK64 inflates its code, probes for a Rumble Pak
-  // (none), reads the EEPROM status, and runs its own RSP microcode until
-  // the RDP receives a command the shared machine does not draw yet.
-  let gap: Vr4300Gap | undefined;
-  try {
-    while (booted.cpu.instructions < 400_000_000) {
-      booted.step(recovery.stepCpu);
-    }
-  } catch (error) {
-    if (!(error instanceof Vr4300Gap)) {
-      throw error;
-    }
-    gap = error;
+  // (none), reads the EEPROM status, and runs its own F3DEX2 microcode
+  // (fifo 2.07) through the Nintendo logo into the spinning 3D coin.
+  // Thirty RDP frames land at this exact instruction; every graphics
+  // feature it uses on the way (palettes, LoadTile, packed vertex loads,
+  // yielded tasks) runs without a gap.
+  while (booted.memory.display.fullSyncs < 30 && booted.cpu.instructions < 450_000_000) {
+    booted.step(recovery.stepCpu);
   }
-  assert.equal(gap?.kind, 'rdp-command');
-  assert.match(gap.detail, /\$30 /); // LoadTLUT: palettes for CI textures.
-  assert.equal(booted.cpu.instructions, 285144281);
+  assert.equal(booted.memory.display.fullSyncs, 30);
+  assert.equal(booted.cpu.instructions, 371969271);
+  assert.equal(booted.memory.signal.starts, 120);
 });
