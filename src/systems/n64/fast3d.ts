@@ -144,9 +144,11 @@ export class Fast3dTasks {
   private fogMultiplier = 0;
   private fogOffset = 0;
   private readonly vertices = new Float64Array(16 * attributes);
-  private readonly polygon = new Float64Array(8 * attributes);
-  private readonly clipped = new Float64Array(8 * attributes);
-  private readonly screen = new Float64Array(8 * projected);
+  private readonly polygon = new Float64Array(10 * attributes);
+  private readonly clipped = new Float64Array(10 * attributes);
+  private readonly screen = new Float64Array(10 * projected);
+  /** G_MW_CLIP guard-band ratio applied to the X and Y planes. */
+  private clipRatio = 1;
   /** The polygon buffer that holds the last clipping result. */
   private clippedSource = this.polygon;
   private readonly operations: RdpOperation[] = [];
@@ -512,7 +514,10 @@ export class Fast3dTasks {
         this.lightCount = Math.max(0, Math.min(7, ((w1 & 0x7fffffff) >>> 5) - 1));
         this.lightsDirty = true;
         return;
-      case 0x04: // G_MW_CLIP: guard-band ratios. Only near clipping is visible.
+      case 0x04: // G_MW_CLIP: guard-band ratio for the X and Y planes.
+        if (offset === 0x04) {
+          this.clipRatio = Math.abs((w1 << 16) >> 16) || 1;
+        }
         return;
       case 0x06: // G_MW_SEGMENT
         this.segments[(offset >>> 2) & 15] = w1 & 0xffffff;
@@ -751,7 +756,7 @@ export class Fast3dTasks {
         }
       }
     }
-    const count = this.clipNear(3);
+    const count = this.clip(3);
     if (count < 3) {
       return;
     }
@@ -761,46 +766,81 @@ export class Fast3dTasks {
     }
   }
 
-  /** Sutherland-Hodgman clipping against z >= -w. Attributes interpolate
-   * linearly in clip space, so screen-space interpolation stays perspective
-   * correct. Only the near plane changes which pixels are drawn; other planes
-   * would only split triangles that the RDP scissor already bounds. */
-  private clipNear(count: number): number {
-    const input = this.polygon,
+  /** Fast3D's clipper: the polygon is clipped against six planes in the
+   * microcode's order (near, far, +Y, +X, -Y, -X; X and Y scaled by the
+   * guard-band ratio), then drawn as a fan from its first vertex. Every
+   * plane changes the result: the RDP interpolates shade and depth linearly
+   * in screen space within each triangle, so a different split of the same
+   * polygon gives different colors inside it. Attributes interpolate
+   * linearly in clip space. */
+  private clip(count: number): number {
+    const r = this.clipRatio,
+      planes: ((v: Float64Array, o: number) => number)[] = [
+        (v, o) => v[o + Z]! + v[o + W]!,
+        (v, o) => v[o + W]! - v[o + Z]!,
+        (v, o) => r * v[o + W]! - v[o + Y]!,
+        (v, o) => r * v[o + W]! - v[o + X]!,
+        (v, o) => v[o + Y]! + r * v[o + W]!,
+        (v, o) => v[o + X]! + r * v[o + W]!,
+      ];
+    let input = this.polygon,
       output = this.clipped;
-    let inside = 0;
-    for (let i = 0; i < count; i++) {
-      if (input[i * attributes + Z]! + input[i * attributes + W]! >= 0) {
-        inside++;
+    for (const distance of planes) {
+      let inside = 0;
+      for (let i = 0; i < count; i++) {
+        if (distance(input, i * attributes) > 0) {
+          inside++;
+        }
       }
+      if (inside === count) {
+        continue;
+      }
+      if (inside === 0) {
+        return 0;
+      }
+      count = this.clipPlane(input, output, count, distance);
+      [input, output] = [output, input];
     }
-    if (inside === count) {
-      this.clippedSource = input;
-      return count;
-    }
-    if (inside === 0) {
-      return 0;
+    this.clippedSource = input;
+    return count;
+  }
+
+  /** One clipping pass, ordered as Fast3D orders it: the entering
+   * intersection (edge from an outside vertex to an inside one) first, then
+   * the inside vertices in order, then the exiting intersection. The fan
+   * that draws the result starts at the first vertex, so this order decides
+   * how the polygon is split. Returns the output vertex count. */
+  private clipPlane(
+    input: Float64Array,
+    output: Float64Array,
+    count: number,
+    distance: (v: Float64Array, o: number) => number,
+  ): number {
+    const inside = (index: number) => distance(input, (index % count) * attributes) > 0;
+    let enter = 0;
+    while (inside(enter + count - 1) || !inside(enter)) {
+      enter++;
     }
     let produced = 0;
-    for (let i = 0; i < count; i++) {
-      const current = i * attributes,
-        next = ((i + 1) % count) * attributes,
-        dc = input[current + Z]! + input[current + W]!,
-        dn = input[next + Z]! + input[next + W]!;
-      if (dc >= 0) {
-        output.set(input.subarray(current, current + attributes), produced * attributes);
-        produced++;
+    const intersect = (from: number, to: number) => {
+      const a = (from % count) * attributes,
+        b = (to % count) * attributes,
+        da = distance(input, a),
+        db = distance(input, b),
+        t = da / (da - db),
+        o = produced++ * attributes;
+      for (let k = 0; k < attributes; k++) {
+        output[o + k] = input[a + k]! + (input[b + k]! - input[a + k]!) * t;
       }
-      if (dc >= 0 !== dn >= 0) {
-        const t = dc / (dc - dn),
-          o = produced * attributes;
-        for (let k = 0; k < attributes; k++) {
-          output[o + k] = input[current + k]! + (input[next + k]! - input[current + k]!) * t;
-        }
-        produced++;
-      }
+    };
+    intersect(enter + count - 1, enter);
+    let index = enter;
+    while (inside(index)) {
+      const o = (index % count) * attributes;
+      output.set(input.subarray(o, o + attributes), produced++ * attributes);
+      index++;
     }
-    this.clippedSource = output;
+    intersect(index - 1, index);
     return produced;
   }
 

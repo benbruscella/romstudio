@@ -128,17 +128,18 @@ test('Fast3D culls back faces and clips triangles that cross the near plane', ()
   };
   assert.deepEqual([winding([0, 1, 2]), winding([0, 2, 1])].sort(), [0, 1]);
 
-  // Projection with w = z: z + w >= 0 keeps z >= 0, so one vertex behind the
-  // eye turns the triangle into a clipped quadrilateral (two triangles).
-  const perspective = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0];
+  // Projection with w = z and z' = z - 4: the near plane (z' = -w) is at
+  // z = 2, so one vertex behind it turns the triangle into a clipped
+  // quadrilateral (two triangles) inside the X and Y planes.
+  const perspective = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, -4, 0];
   const b = new Builder()
     .matrix(0x2000, perspective, 1 | 2)
     .matrix(0x2040, identity, 2)
     .viewport(0x2080)
     .vertices(0x3000, [
-      [-1, -1, 2, 0, 0, 0],
-      [1, -1, 2, 0, 0, 0],
-      [0, 1, -2, 0, 0, 0],
+      [-1, -1, 8, 0, 0, 0],
+      [1, -1, 8, 0, 0, 0],
+      [0, 3, -8, 0, 0, 0],
     ])
     .triangle(0, 1, 2)
     .command(0xb8000000, 0);
@@ -231,4 +232,28 @@ test('the RDP stream replays the same commands, triangles and texture snapshots'
 test('microcode identity uses FNV-1a over the exact bytes', () => {
   assert.equal(fnv1a(new Uint8Array(0), 0, 0), 0x811c9dc5);
   assert.equal(fnv1a(Uint8Array.from([0x61]), 0, 1), 0xe40c292c);
+});
+
+test('Fast3D clips against the X and Y planes and orders each pass from its entering edge', () => {
+  // Observed in SM64's Fast3D on the reference tier: a pass that cuts the
+  // polygon outputs the entering intersection, the inside vertices in order,
+  // then the exiting intersection; the fan starts at the first vertex.
+  const tasks = new Fast3dTasks(new Uint8Array(0x100), new RecordingSink()) as unknown as {
+    polygon: Float64Array;
+    clippedSource: Float64Array;
+    clip(count: number): number;
+  };
+  const vertex = (x: number, y: number) => [x, y, 0, 1, 0, 0, 0, 0, 0, 0];
+  [vertex(0, 0), vertex(0.5, 0), vertex(0, 2)].forEach((v, i) => tasks.polygon.set(v, i * 10));
+  const count = tasks.clip(3),
+    xy = Array.from({ length: count }, (_, i) =>
+      Array.from(tasks.clippedSource.subarray(i * 10, i * 10 + 2)),
+    );
+  // +Y cuts at y = w = 1: entering edge (0,2)→(0,0), exiting edge (0.5,0)→(0,2).
+  assert.deepEqual(xy, [
+    [0, 1],
+    [0, 0],
+    [0.5, 0],
+    [0.25, 1],
+  ]);
 });
