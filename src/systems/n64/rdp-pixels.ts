@@ -1,3 +1,4 @@
+import { rdpNoise } from './rdp-combiner.js';
 import type { N64Texture } from './texture.js';
 import type { RdpFragment } from './rdp-triangle.js';
 import { PreparedRdpPixels } from './rdp-span-pixels.js';
@@ -98,6 +99,7 @@ export class N64PixelPipeline {
     shade: RdpColor,
     cycleType: number,
     texel1: () => RdpColor = () => [0, 0, 0, 0],
+    noise = 0,
   ): RdpColor {
     const high = this.stateWords[0x3c * 2]!,
       low = this.stateWords[0x3c * 2 + 1]!;
@@ -161,6 +163,9 @@ export class N64PixelPipeline {
           }
           if (slot === 'a' && selector === 6) {
             return 256;
+          }
+          if (slot === 'a' && selector === 7) {
+            return noise;
           }
         }
         return this.unsupported(
@@ -240,7 +245,9 @@ export class N64PixelPipeline {
       texel1 = () => sample((tile + 1) & 7);
     }
     const shade = fragment.shade.map(clamp) as RdpColor;
-    let color = copy ? texel : this.combine(texel, shade, (high >>> 20) & 3, texel1);
+    let color = copy
+      ? texel
+      : this.combine(texel, shade, (high >>> 20) & 3, texel1, rdpNoise(fragment.x, fragment.y));
     if (low & 1 && color[3] < this.color(0x39)[3]) {
       return false;
     }

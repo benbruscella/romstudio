@@ -1,11 +1,20 @@
+/** The combiner's NOISE input for a pixel. Hardware noise is pseudo-random
+ * and unobservable to software; this deterministic hash of the pixel position
+ * keeps runs reproducible (it does not change from frame to frame). */
+export function rdpNoise(x: number, y: number): number {
+  let h = Math.imul(x, 0x9e3779b1) ^ Math.imul(y + 0x632be5ab, 0x85ebca77);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  return (h ^ (h >>> 12)) & 255;
+}
+
 /** A draw packet holds its muxes constant. Resolve selectors once into
  * scratch-register indices; evaluate pixels without closures or RGBA tuples.
  * This preserves the scalar functional combiner, including its skipped inputs
  * and errors. It does not change the documented hardware precision. */
 export class PreparedRdpCombiner {
   // combined, texel, primitive, shade, environment, LOD, zero, one (256),
-  // then the second texel (tile + 1) at 23-26.
-  readonly sources = new Float64Array(27);
+  // then the second texel (tile + 1) at 23-26, and NOISE at 27.
+  readonly sources = new Float64Array(28);
   /** Some evaluated input reads TEXEL1, so callers sample tile + 1. */
   usesTexel1 = false;
   readonly output = new Uint8Array(4);
@@ -73,6 +82,9 @@ export class PreparedRdpCombiner {
         }
         if (slot === 'a' && selector === 6) {
           return 22;
+        }
+        if (slot === 'a' && selector === 7) {
+          return 27;
         }
       }
       return fail(`RGB ${slot} input ${selector} (key/noise/conversion/LOD) is not implemented.`);

@@ -1,4 +1,4 @@
-import { PreparedRdpCombiner } from './rdp-combiner.js';
+import { PreparedRdpCombiner, rdpNoise } from './rdp-combiner.js';
 import { decodeRdpDepth, encodeRdpDepth, rdpPerspectiveCoordinate } from './rdp-pixels.js';
 import type { N64PixelPipeline, RdpPixelState } from './rdp-pixels.js';
 import type { RdpSpan } from './rdp-triangle.js';
@@ -203,6 +203,7 @@ export class PreparedRdpPixels {
           sources[12 + c] = clamp(values[offset + c]!);
           sources[23 + c] = (texel1 >>> (24 - c * 8)) & 255;
         }
+        sources[27] = rdpNoise(x, span.y);
         this.combine.evaluate();
       }
       if (low & 1 && out[3]! < blend[11]!) {

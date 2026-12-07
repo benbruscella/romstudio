@@ -53,7 +53,9 @@ test('prepared mux plans match scalar colors and first errors, including both fe
       prepared.sources.set(texel, 4);
       prepared.sources.set(shade, 12);
       prepared.sources.set(texel1, 23);
-      const expected = attempt(() => reference.combine(texel, shade, cycle, () => texel1));
+      const noise = next() & 255;
+      prepared.sources[27] = noise;
+      const expected = attempt(() => reference.combine(texel, shade, cycle, () => texel1, noise));
       assert.deepEqual(
         attempt(() => [...prepared.evaluate()]),
         expected,
