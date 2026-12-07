@@ -344,3 +344,48 @@ test('a started F3DEX2 task holds its output until complete() and reports its mo
   assert.equal(sink.triangles.length, 1);
   assert.equal(sink.finished, 1);
 });
+
+test('F3DEX2 G_MODIFYVTX moves a vertex on screen and recolors it', () => {
+  const b = f3dex2Scene();
+  // Replace TRI1 and ENDDL (after the vertex load at $1020): move vertex 2
+  // to (40, 30) and color it white, then draw.
+  b.view.setUint32(0x1028, 0x02180004, false); // XYSCREEN, vertex 2.
+  b.view.setUint32(0x102c, ((40 * 4) << 16) | (30 * 4), false);
+  b.view.setUint32(0x1030, 0x02100004, false); // RGBA, vertex 2.
+  b.view.setUint32(0x1034, 0xffffffff, false);
+  b.command(0x05000204, 0).command(0xdf000000, 0);
+  const sink = new RecordingSink();
+  const tasks = new Fast3dTasks(b.ram, sink, f3dex2Microcode);
+  assert.equal(tasks.runList(0x1000), true, tasks.stats.lastFallback);
+  const t = sink.triangles[0]!;
+  assert.equal(t.yh, 30);
+  for (let lane = 0; lane < 3; lane++) {
+    assert.ok(Math.abs(evaluate(t.shade!, t, lane, 40, 30) - 255) < 1e-3);
+  }
+});
+
+test('streamed texture loads leave bytes inside a drawn image to the mirror', () => {
+  const ram = Uint8Array.from({ length: 0x200 }, (_, i) => i & 255);
+  const display = { submit() {}, submitTriangle() {} } as unknown as N64Display;
+  let frame: RdpFrame | undefined;
+  const sink = new RdpStreamSink(ram, display, (f) => (frame = f));
+  // A 4-pixel-wide RGBA16 image at $100 (8 bytes a row), scissored to 2 rows.
+  sink.command(0xff100003, 0x100, 0, 0);
+  sink.command(0xed000000, 0x00010008, 0, 0);
+  sink.load(0xf8, 0x20); // $F8-$117: only $F8-$FF and $110-$117 are sent.
+  sink.finish();
+  const mirror = new Uint8Array(0x200).fill(0xee);
+  replayRdpFrame(frame!, display, mirror);
+  assert.deepEqual(
+    [...mirror.subarray(0xf8, 0x100)],
+    [0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff],
+  );
+  assert.ok(
+    mirror.subarray(0x100, 0x110).every((byte) => byte === 0xee),
+    'drawn bytes untouched',
+  );
+  assert.deepEqual(
+    [...mirror.subarray(0x110, 0x118)],
+    [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17],
+  );
+});

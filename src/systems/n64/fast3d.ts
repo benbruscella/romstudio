@@ -539,6 +539,9 @@ export class Fast3dTasks {
           this.loadVertices(count, last - count, w1);
           break;
         }
+        case 0x02: // G_MODIFYVTX: where, vertex index × 2; w1 the value.
+          this.modifyVertex((w0 >>> 16) & 0xff, (w0 & 0xffff) / 2, w1);
+          break;
         case 0x03: // G_CULLDL: vertex indices × 2.
           if (this.culled((w0 & 0xffff) / 2, (w1 & 0xffff) / 2) && end()) {
             return;
@@ -665,6 +668,51 @@ export class Fast3dTasks {
           }
           this.unsupported(`F3DEX2 command $${opcode.toString(16)} is not implemented.`);
       }
+    }
+  }
+
+  /** G_MODIFYVTX replaces one field of a loaded vertex: its color, its
+   * (already scaled) texture coordinates, or its screen position in quarter
+   * pixels and 16.16 depth. Screen values are stored back as the clip-space
+   * coordinates that project to them, so clipping and setup are unchanged. */
+  private modifyVertex(where: number, index: number, w1: number): void {
+    if (!Number.isInteger(index) || index >= this.slots) {
+      this.unsupported('G_MODIFYVTX names an invalid vertex.');
+    }
+    const o = index * attributes,
+      v = this.vertices,
+      high = (w1 >> 16) as number,
+      low = (w1 << 16) >> 16,
+      w = Math.max(v[o + W]!, 1e-6),
+      scale = this.viewportScale,
+      translate = this.viewportTranslate;
+    switch (where) {
+      case 0x10: // G_MWO_POINT_RGBA
+        v[o + R] = w1 >>> 24;
+        v[o + G] = (w1 >>> 16) & 255;
+        v[o + B] = (w1 >>> 8) & 255;
+        v[o + A] = w1 & 255;
+        return;
+      case 0x14: // G_MWO_POINT_ST
+        v[o + S] = high;
+        v[o + T] = low;
+        return;
+      case 0x18: // G_MWO_POINT_XYSCREEN
+        if (scale[0] === 0 || scale[1] === 0) {
+          this.unsupported('G_MODIFYVTX screen position with an empty viewport.');
+        }
+        // A quarter of a quarter pixel inward, so truncation lands on the value.
+        v[o + X] = ((high + 1 / 16 - translate[0]!) * w) / scale[0]!;
+        v[o + Y] = ((translate[1]! - low - 1 / 16) * w) / scale[1]!;
+        return;
+      case 0x1c: // G_MWO_POINT_ZSCREEN
+        if (scale[2] === 0) {
+          this.unsupported('G_MODIFYVTX screen depth with an empty viewport.');
+        }
+        v[o + Z] = ((w1 / 65536 - translate[2]!) * w) / scale[2]!;
+        return;
+      default:
+        this.unsupported(`G_MODIFYVTX field $${where.toString(16)} is not implemented.`);
     }
   }
 
