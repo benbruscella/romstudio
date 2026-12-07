@@ -3,8 +3,11 @@
  * This preserves the scalar functional combiner, including its skipped inputs
  * and errors. It does not change the documented hardware precision. */
 export class PreparedRdpCombiner {
-  // combined, texel, primitive, shade, environment, LOD, zero, one (256).
-  readonly sources = new Float64Array(23);
+  // combined, texel, primitive, shade, environment, LOD, zero, one (256),
+  // then the second texel (tile + 1) at 23-26.
+  readonly sources = new Float64Array(27);
+  /** Some evaluated input reads TEXEL1, so callers sample tile + 1. */
+  usesTexel1 = false;
   readonly output = new Uint8Array(4);
   /** One-cycle RGB pass-through, with every evaluated selector supported.
    * Alpha still follows its independent equation. */
@@ -37,13 +40,14 @@ export class PreparedRdpCombiner {
       this.error ??= detail;
       return 21;
     };
+    const texel1 = (component: number): number => {
+      this.usesTexel1 = true;
+      return 23 + component;
+    };
     const rgba = (selector: number, component: number): number =>
-      selector === 2
-        ? fail('A second texture/LOD sample is not implemented.')
-        : (selector > 2 ? selector - 1 : selector) * 4 + component;
+      selector === 2 ? texel1(component) : (selector > 2 ? selector - 1 : selector) * 4 + component;
     const rgb = (selector: number, slot: 'a' | 'b' | 'c' | 'd', component: number): number => {
       if (selector < 6) {
-        // Selector 2 is unsupported, so the unused register gap is omitted.
         return rgba(selector, component);
       }
       if (slot === 'd') {
@@ -52,9 +56,10 @@ export class PreparedRdpCombiner {
       if (slot === 'c') {
         if (selector >= 7 && selector <= 12) {
           const source = selector - 7;
-          return source === 2
-            ? fail('A second texture/LOD sample is not implemented.')
-            : (source > 2 ? source - 1 : source) * 4 + 3;
+          return source === 2 ? texel1(3) : (source > 2 ? source - 1 : source) * 4 + 3;
+        }
+        if (selector === 13) {
+          return 21; // LOD fraction: zero while textures sample their base level.
         }
         if (selector === 14) {
           return 20;
@@ -74,12 +79,10 @@ export class PreparedRdpCombiner {
     };
     const alpha = (selector: number, multiplier = false): number => {
       if (multiplier && selector === 0) {
-        return fail('Texture LOD alpha is not implemented.');
+        return 21; // LOD fraction: zero while textures sample their base level.
       }
       if (selector < 6) {
-        return selector === 2
-          ? fail('A second texture/LOD sample is not implemented.')
-          : (selector > 2 ? selector - 1 : selector) * 4 + 3;
+        return selector === 2 ? texel1(3) : (selector > 2 ? selector - 1 : selector) * 4 + 3;
       }
       return selector === 7 ? 21 : multiplier ? 20 : 22;
     };

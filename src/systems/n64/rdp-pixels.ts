@@ -93,7 +93,12 @@ export class N64PixelPipeline {
     );
   }
 
-  combine(texel: RdpColor, shade: RdpColor, cycleType: number): RdpColor {
+  combine(
+    texel: RdpColor,
+    shade: RdpColor,
+    cycleType: number,
+    texel1: () => RdpColor = () => [0, 0, 0, 0],
+  ): RdpColor {
     const high = this.stateWords[0x3c * 2]!,
       low = this.stateWords[0x3c * 2 + 1]!;
     const primitive = this.color(0x3a),
@@ -107,7 +112,7 @@ export class N64PixelPipeline {
         return texel[component]!;
       }
       if (selector === 2) {
-        return this.unsupported('rdp-combiner', 'A second texture/LOD sample is not implemented.');
+        return texel1()[component]!;
       }
       if (selector === 3) {
         return primitive[component]!;
@@ -141,6 +146,9 @@ export class N64PixelPipeline {
           if (selector >= 7 && selector <= 12) {
             return rgba(selector - 7, 3);
           }
+          if (selector === 13) {
+            return 0; // LOD fraction: zero while textures sample their base level.
+          }
           if (selector === 14) {
             return this.stateWords[0x3a * 2]! & 255;
           }
@@ -162,7 +170,7 @@ export class N64PixelPipeline {
       };
       const alphaInput = (selector: number, multiply = false): number => {
         if (multiply && selector === 0) {
-          return this.unsupported('rdp-combiner', 'Texture LOD alpha is not implemented.');
+          return 0; // LOD fraction: zero while textures sample their base level.
         }
         if (selector < 6) {
           return rgba(selector, 3);
@@ -214,7 +222,8 @@ export class N64PixelPipeline {
         'A drawn pixel exceeds or misaligns its color image.',
       );
     }
-    let texel: RdpColor = [0, 0, 0, 0];
+    let texel: RdpColor = [0, 0, 0, 0],
+      texel1: () => RdpColor = () => [0, 0, 0, 0];
     if (fragment.texture) {
       let [s, t] = fragment.texture;
       const w = fragment.texture[2]!;
@@ -222,13 +231,16 @@ export class N64PixelPipeline {
         s = rdpPerspectiveCoordinate(s!, w);
         t = rdpPerspectiveCoordinate(t!, w);
       }
-      texel =
-        high & 0x2000 && high & 0xc00 && !copy
-          ? this.texture.sampleFiltered(tile, Math.floor(s!), Math.floor(t!))
-          : this.texture.sample(tile, Math.floor(s!), Math.floor(t!));
+      const filtered = high & 0x2000 && high & 0xc00 && !copy,
+        sample = (index: number) =>
+          filtered
+            ? this.texture.sampleFiltered(index, Math.floor(s!), Math.floor(t!))
+            : this.texture.sample(index, Math.floor(s!), Math.floor(t!));
+      texel = sample(tile);
+      texel1 = () => sample((tile + 1) & 7);
     }
     const shade = fragment.shade.map(clamp) as RdpColor;
-    let color = copy ? texel : this.combine(texel, shade, (high >>> 20) & 3);
+    let color = copy ? texel : this.combine(texel, shade, (high >>> 20) & 3, texel1);
     if (low & 1 && color[3] < this.color(0x39)[3]) {
       return false;
     }

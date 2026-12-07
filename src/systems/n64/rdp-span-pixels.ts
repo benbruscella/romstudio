@@ -12,6 +12,7 @@ const clamp = (value: number) => Math.max(0, Math.min(255, Math.floor(value)));
 export class PreparedRdpPixels {
   private readonly combine: PreparedRdpCombiner;
   private readonly sample: (s: number, t: number) => number;
+  private readonly sample1: ((s: number, t: number) => number) | undefined;
   private readonly blend = new Float64Array(16);
   private readonly bytes: number;
   private readonly high: number;
@@ -42,7 +43,9 @@ export class PreparedRdpPixels {
     const cycle = (this.high >>> 20) & 3,
       low = this.low;
     this.combine = new PreparedRdpCombiner(words, cycle, unsupported);
-    this.sample = texture.prepare(tile, !!(this.high & 0x2000 && this.high & 0xc00 && !copy));
+    const filtered = !!(this.high & 0x2000 && this.high & 0xc00 && !copy);
+    this.sample = texture.prepare(tile, filtered);
+    this.sample1 = this.combine.usesTexel1 ? texture.prepare((tile + 1) & 7, filtered) : undefined;
     this.depthImage = words[125]! & 0x3ffffff;
     this.primitiveDepth = (words[93]! >>> 16) & 32767;
     this.primitiveDz = words[93]! & 65535;
@@ -163,7 +166,8 @@ export class PreparedRdpPixels {
       if (address < 0 || address + bytes > ram.byteLength || address % bytes) {
         this.unsupported('rdp-framebuffer', 'A drawn pixel exceeds or misaligns its color image.');
       }
-      let texel = 0;
+      let texel = 0,
+        texel1 = 0;
       if (span.textured) {
         let s = values[offset + 4]!,
           t = values[offset + 5]!;
@@ -173,6 +177,9 @@ export class PreparedRdpPixels {
           t = rdpPerspectiveCoordinate(t, w);
         }
         texel = this.sample(Math.floor(s), Math.floor(t));
+        if (this.sample1) {
+          texel1 = this.sample1(Math.floor(s), Math.floor(t));
+        }
       }
       if (this.copy) {
         out[0] = texel >>> 24;
@@ -194,6 +201,7 @@ export class PreparedRdpPixels {
         for (let c = 0; c < 4; c++) {
           sources[4 + c] = (texel >>> (24 - c * 8)) & 255;
           sources[12 + c] = clamp(values[offset + c]!);
+          sources[23 + c] = (texel1 >>> (24 - c * 8)) & 255;
         }
         this.combine.evaluate();
       }
