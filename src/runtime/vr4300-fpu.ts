@@ -171,7 +171,9 @@ export class Vr4300Fpu {
     }
   }
 
-  private value(index: number, name: string): FiniteBinary {
+  /** Compares accept denormal operands: only arithmetic traps on them.
+   * DK64 compares a pointer word as a single (a denormal) and continues. */
+  private value(index: number, name: string, denormalAllowed = false): FiniteBinary {
     const bits = this.bits(index, name);
     if (name === 'W' || name === 'L') {
       return {
@@ -186,7 +188,7 @@ export class Vr4300Fpu {
       return this.unsupported('Arithmetic with NaN or infinity operands is not yet implemented.');
     }
     const magnitude = value.numerator < 0n ? -value.numerator : value.numerator;
-    if (magnitude !== 0n && magnitude < 1n << BigInt(format.fractionBits)) {
+    if (!denormalAllowed && magnitude !== 0n && magnitude < 1n << BigInt(format.fractionBits)) {
       return this.unimplemented('VR4300 arithmetic with a denormal operand.');
     }
     return value;
@@ -243,7 +245,7 @@ export class Vr4300Fpu {
       this.setBits(destination, name, this.bits(left, name));
       return;
     }
-    const a = this.value(left, name);
+    const a = this.value(left, name, operation === 'C');
     if (conversion) {
       const target = parts[1]!;
       if (target === 'W' || target === 'L') {
@@ -283,7 +285,7 @@ export class Vr4300Fpu {
       }
       return;
     }
-    const b = this.value(right, name);
+    const b = this.value(right, name, operation === 'C');
     const commonExponent = Math.min(a.exponent, b.exponent);
     const leftInteger = a.numerator << BigInt(a.exponent - commonExponent);
     const rightInteger = b.numerator << BigInt(b.exponent - commonExponent);

@@ -248,3 +248,25 @@ test('FS flushes a denormal result unless the underflow or inexact enable is set
     assert.equal((fpu.control >>> 12) & 63, 0x20, 'unimplemented operation');
   }
 });
+
+test('compares accept denormal operands while arithmetic on them traps', () => {
+  const fail = (detail = 'unavailable'): never => {
+    throw Error(detail);
+  };
+  const fpu = new Vr4300Fpu(
+    () => 0x24000000,
+    () => fail(),
+    fail,
+    fail,
+  );
+  fpu.control = 0x01000c00;
+  // A pointer word read as a single, as Donkey Kong 64 compares one: denormal.
+  fpu.setWord(16, 0x804c7a10);
+  fpu.setWord(0, 0);
+  fpu.execute('C.EQ.S', 0, 0, 16);
+  assert.equal(fpu.condition, false);
+  fpu.execute('C.LE.S', 0, 16, 0);
+  assert.equal(fpu.condition, true, '-denormal <= 0');
+  assert.throws(() => fpu.execute('ADD.S', 2, 0, 16));
+  assert.equal((fpu.control >>> 12) & 63, 0x20, 'unimplemented operation');
+});
