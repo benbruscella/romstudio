@@ -231,14 +231,17 @@ export class N64Display {
         this.texture.tlut = (high >>> 14) & 3;
         break;
       case 0x2d:
-        if ((high & 0x3003) !== 0 || (low & 0x03003003) !== 0) {
-          this.gap('rdp-scissor', 'Fractional/interlaced scissoring is not implemented.');
+        if ((low & 0x02000000) !== 0) {
+          this.gap('rdp-scissor', 'Interlaced (field) scissoring is not implemented.');
         }
+        // Bounds are 10.2 fixed point. A pixel is inside when its left edge
+        // and top line are at or past the lower bound and before the upper
+        // one, so fractional bounds round up to whole pixels.
         this.scissor = {
-          left: (high >>> 14) & 1023,
-          top: (high >>> 2) & 1023,
-          right: (low >>> 14) & 1023,
-          bottom: (low >>> 2) & 1023,
+          left: Math.ceil(((high >>> 12) & 4095) / 4),
+          top: Math.ceil((high & 4095) / 4),
+          right: Math.ceil(((low >>> 12) & 4095) / 4),
+          bottom: Math.ceil((low & 4095) / 4),
         };
         this.updateClip();
         break;

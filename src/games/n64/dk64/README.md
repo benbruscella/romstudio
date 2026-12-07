@@ -39,4 +39,10 @@ The play tier draws F3DEX2 graphics tasks high-level ([`f3dex2Microcode`](../../
   - With the RDP on two band workers ([`RdpStreamSink`](../../../systems/n64/rdp-stream.ts)), the intro runs at 98–100% of real time in 10-second windows, with no audio underruns.
   - The title screen's attract demo runs at 72–83% while the viewer is still compiling blocks for newly reached code.
   - Drawing on the main thread, the intro averaged 81–95%; before this work the heavy scenes ran at 25–33%.
+- **Gameplay.** A local run with scripted Start and A presses (one every 90 fields from field 1500) goes through the title, the Adventure menu, the whole opening story and into DK's treehouse, where the stick walks DK around and Start opens the pause menu. That took about 24,000 fields, with no high-level fallback and no gap after the fixes below:
+  - Thread 3 compares a denormal (`C.EQ.S`) while loading. The VR4300 compares denormal operands without trapping, and only arithmetic on them raises Unimplemented Operation.
+  - In the story cutscenes the game divides by the VIs elapsed since its last frame (word `0x80744478`), and that count must not be zero. Retiring one compiled instruction per clock tick let a frame begun mid-field finish before the next VI. The play tier now charges two ticks per instruction ([`blockTicksPerInstruction`](../../../systems/n64/system.ts)); 1.5 still stalls.
+  - Colour-indexed textures sampled with the TLUT off read the index (under the tile palette for CI4) as intensity and alpha.
+  - Scissor bounds with quarter-pixel fractions round up to whole pixels; interlaced field scissoring is still a gap.
+  - Restored into the local viewer in real Chrome, the treehouse plays at 101% of real time with one RDP worker (no fallbacks, no audio underruns), and DK walks out to the DK Isles. With two workers the renderer crashed on this host in three of four runs, matching its earlier native JIT crashes.
 - **Streamed loads.** DK64 textures from its own framebuffers and render targets. The stream therefore leaves bytes inside drawn images to the worker's mirror; the machine's RDRAM never receives drawn pixels.

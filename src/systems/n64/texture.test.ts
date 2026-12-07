@@ -144,7 +144,17 @@ test('RDP intensity and alpha formats expand bits without borrowing neighboring 
   tile.format = 4;
   assert.deepEqual(texture.sample(0, 0, 0), [153, 153, 153, 153]);
   assert.deepEqual(texture.sample(0, 32, 0), [102, 102, 102, 102]);
+  // Colour index with TLUT off: the index (CI4 under its palette nibble)
+  // is every component.
   tile.format = 2;
+  assert.deepEqual(texture.sample(0, 0, 0), [9, 9, 9, 9]);
+  tile.palette = 3;
+  assert.deepEqual(texture.sample(0, 32, 0), [0x36, 0x36, 0x36, 0x36]);
+  assert.equal(texture.prepare(0, false)(0, 0) >>> 0, 0x39393939);
+  tile.size = 1;
+  assert.deepEqual(texture.sample(0, 0, 0), [150, 150, 150, 150]);
+  assert.equal(texture.prepare(0, false)(32, 0) >>> 0, 0xa5a5a5a5);
+  tile.format = 1;
   assert.throws(() => texture.sample(0, 0, 0), /rdp-texture-format/);
 });
 
@@ -246,7 +256,7 @@ test('packed texture filtering matches the scalar sampler across formats, shifts
         intensity = (v << 5) | (v << 2) | (v >>> 1);
       return [intensity, intensity, intensity, (nibble & 1) * 255];
     }
-    const intensity = p.size ? byte : nibble * 17;
+    const intensity = p.size ? byte : p.format === 2 ? (p.palette << 4) | nibble : nibble * 17;
     return [intensity, intensity, intensity, intensity];
   };
   const reference = (s: number, t: number, filtered: boolean) => {
@@ -309,6 +319,8 @@ test('packed texture filtering matches the scalar sampler across formats, shifts
     [3, 0],
     [4, 1],
     [4, 0],
+    [2, 1],
+    [2, 0],
   ];
   for (let i = 0; i < 2000; i++) {
     const [format, size] = formats[i % formats.length]!;

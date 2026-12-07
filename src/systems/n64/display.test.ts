@@ -279,3 +279,14 @@ test('high-level RDP submissions wait while the RDP is frozen and run when it th
   memory.write32(0x0410000c, 4);
   assert.equal(display.fullSyncs, 1, 'held submissions survive a checkpoint');
 });
+
+test('fractional scissor bounds round up to whole pixels; field scissoring is a gap', () => {
+  const memory = new N64Memory(new Uint8Array(0), syntheticN64Hardware);
+  // Left 1.25, top 2.5, right 5.75, bottom 3.0 (10.2 fixed point).
+  submit(memory, [[0xed00500a, 0x0001700c]]);
+  assert.deepEqual(memory.display.snapshot().scissor, { left: 2, top: 3, right: 6, bottom: 3 });
+  assert.throws(
+    () => submit(memory, [[0xed000000, 0x0200000c]]),
+    /Interlaced \(field\) scissoring/,
+  );
+});

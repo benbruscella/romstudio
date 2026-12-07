@@ -41,6 +41,14 @@ export class N64System {
   ticks = 0;
   interruptEntries = 0;
   synchronousExceptions = 0;
+  /** Play tier: CPU clock ticks charged per instruction retired in a compiled
+   * block. The default retires one instruction per tick, the VR4300's peak;
+   * real code also pays cache misses, RDRAM latency and interlocks, and
+   * common emulator timing charges two to four ticks (one or two Count
+   * units). At the peak rate a frame can finish inside one VI interval, and
+   * software that divides by the VIs elapsed between frames sees zero.
+   * The reference tier's ordinary step keeps one tick per instruction. */
+  blockTicksPerInstruction = 1;
   /** Host performance observations, excluded from architectural checkpoints. */
   readonly executionStats = {
     rspSpans: 0,
@@ -267,6 +275,9 @@ export class N64System {
     } else {
       this.executionStats.blocks++;
       this.executionStats.blockInstructions += ticks;
+      if (this.blockTicksPerInstruction !== 1) {
+        ticks = Math.max(1, Math.round(ticks * this.blockTicksPerInstruction));
+      }
     }
     this.ticks += ticks;
     this.advanceDevices(ticks);

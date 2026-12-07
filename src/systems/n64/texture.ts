@@ -425,6 +425,12 @@ export class N64Texture {
       const i = tile.size ? byte : nibble * 17;
       return rgba(i, i, i, i);
     }
+    if (tile.format === 2 && tile.size <= 1) {
+      // Colour index without TLUT: the index itself, CI4 under the tile's
+      // palette nibble, is every component.
+      const i = tile.size ? byte : (tile.palette << 4) | nibble;
+      return rgba(i, i, i, i);
+    }
     return this.unsupported(
       'rdp-texture-format',
       `Texture format ${tile.format}, size ${tile.size} is not implemented.`,
@@ -512,6 +518,13 @@ export class N64Texture {
       fetch = (x, y) => {
         const byte = bytes[address(x, y) & 4095]!,
           i = tile.size ? byte : (x & 1 ? byte & 15 : byte >>> 4) * 17;
+        return rgba(i, i, i, i);
+      };
+    } else if (tile.format === 2 && tile.size <= 1) {
+      const palette = (tile.palette << 4) & 255;
+      fetch = (x, y) => {
+        const byte = bytes[address(x, y) & 4095]!,
+          i = tile.size ? byte : palette | (x & 1 ? byte & 15 : byte >>> 4);
         return rgba(i, i, i, i);
       };
     } else {

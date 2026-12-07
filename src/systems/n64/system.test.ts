@@ -1072,3 +1072,32 @@ test('a snapshot settles a yielded high-level task and its restart completes at 
   assert.equal(system.memory.signal.status & 0x201, 0x201);
   assert.equal(completed, 1);
 });
+
+test('play-tier blocks charge their configured ticks per instruction to the machine clock', () => {
+  const system = new N64System(new Uint8Array(0), 0x80000000, syntheticN64Hardware),
+    words = new Int32Array(64),
+    ram = new DataView(system.memory.ram.bytes.buffer);
+  system.cpu.control.write(12, 0);
+  const blocks = new Map([
+    [
+      0x80000000,
+      (cpu: Vr4300Machine) => {
+        cpu.pc = 0x80000000;
+        cpu.nextPc = 0x80000004;
+        return 10;
+      },
+    ],
+  ]);
+  const run = () => {
+    const before = system.ticks;
+    assert.equal(system.runBlock(blocks, words, ram), true);
+    return system.ticks - before;
+  };
+  assert.equal(run(), 10);
+  system.blockTicksPerInstruction = 2;
+  assert.equal(run(), 20);
+  system.blockTicksPerInstruction = 1.5;
+  assert.equal(run(), 15);
+  // Statistics still count instructions retired, not machine time.
+  assert.equal(system.executionStats.blockInstructions, 30);
+});
