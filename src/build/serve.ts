@@ -15,7 +15,7 @@ async function loadExport(root: string, manifestBytes: Buffer) {
   if (
     manifest.verification?.referenceReplay !== 'passed' ||
     !manifest.files ||
-    Object.keys(manifest.files).length > 4096
+    Object.keys(manifest.files).length > 16384
   ) {
     throw new Diagnostic('WEB_MANIFEST', 'Expected a verified static export.');
   }
@@ -33,7 +33,7 @@ async function loadExport(root: string, manifestBytes: Buffer) {
     ) {
       throw new Diagnostic('WEB_FILE', 'Export contains an unsafe file path.');
     }
-    const bytes = await readBounded(path, 16777216);
+    const bytes = await readBounded(path, 67108864);
     if (sha256(bytes) !== hash) {
       throw new Diagnostic(
         'WEB_HASH',
