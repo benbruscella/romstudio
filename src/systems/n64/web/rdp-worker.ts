@@ -36,6 +36,9 @@ port.onmessage = ({ data }) => {
         },
       );
       display.restore(data.display);
+      // Streamed tasks are already throttled by the machine's frozen-RDP hold,
+      // and the worker never receives DPC_STATUS writes to thaw itself.
+      display.write(12, 4);
       band = data.band;
       display.setBand(band.top, band.bottom);
       return;

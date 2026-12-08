@@ -6,7 +6,7 @@ import { lowRegisterWord } from '../../runtime/register-words.js';
 import { clearN64Trace, type N64Launch } from './checkpoint.js';
 import { N64Controls } from './input.js';
 import { renderN64ColorImage } from './render.js';
-import { DisplaySink, Fast3dTasks } from './fast3d.js';
+import { DisplaySink, Fast3dTasks, fast3dMicrocode, f3dex2Microcode } from './fast3d.js';
 import { AspMainTasks } from './aspmain.js';
 import { RdpStreamSink, type RdpFrame } from './rdp-stream.js';
 
@@ -52,6 +52,9 @@ export class N64Player {
       throw new Error('Invalid N64 launch memories.');
     }
     const s = (this.system = new N64System(cartridge, 0, launch.hardware, true));
+    if (launch.blockTicksPerInstruction !== undefined) {
+      s.blockTicksPerInstruction = launch.blockTicksPerInstruction;
+    }
     s.memory.ram.bytes.set(ram);
     s.memory.signal.memory.set(signal);
     s.enableRsp(rsp, linear, local);
@@ -89,13 +92,17 @@ export class N64Player {
       sink = stream
         ? new RdpStreamSink(memory.ram.bytes, memory.display, stream)
         : new DisplaySink(memory.display);
-    const graphics = new Fast3dTasks(memory.ram.bytes, sink),
+    const graphics = new Fast3dTasks(memory.ram.bytes, sink, fast3dMicrocode),
+      f3dex2 = new Fast3dTasks(memory.ram.bytes, sink, f3dex2Microcode),
       audio = new AspMainTasks(memory.ram.bytes, this.system.rsp.vector);
-    // OSTask type: 1 graphics (Fast3D), 2 audio (aspMain). Each declines
-    // tasks it does not recognize, which then run the original microcode.
+    // OSTask type: 1 graphics (Fast3D / F3DEX2), 2 audio (aspMain). Each
+    // declines tasks it does not recognize, which then run the original microcode.
     this.system.enableTaskHandler((dmem) => {
       const type = dmem.getUint32(0xfc0, false);
-      return type === 1 ? graphics.run(dmem) : type === 2 && audio.run(dmem);
+      if (type === 1) {
+        return graphics.run(dmem) || f3dex2.start(dmem);
+      }
+      return type === 2 && audio.run(dmem);
     });
     return graphics;
   }

@@ -4,7 +4,6 @@
   "title": "Donkey Kong 64 — USA",
   "system": "n64",
   "timing": "n64-ntsc",
-  "delivery": "local",
   "mediaDirectory": "roms/n64/dk64",
   "media": [
     {
@@ -32,5 +31,5 @@
     "entryPoint": 2147484672,
     "entryRomOffset": 4096
   },
-  "status": "identified-local-study"
+  "status": "v0.1-target-under-development"
 }

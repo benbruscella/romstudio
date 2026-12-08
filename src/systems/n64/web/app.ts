@@ -134,14 +134,20 @@ function startSound(): void {
 const search = new URLSearchParams(location.search);
 const presentImmediately = search.get('present') === 'immediate',
   presentNewest = search.get('present') === 'raf';
-let pendingPixels: Uint8Array | undefined;
+let pendingPixels: { pixels: Uint8Array; width?: number; height?: number } | undefined;
 /** Paced presentation (the default): a picture with guest time t is shown on
  * the first animation frame at or after t + offset. The offset follows the
  * latest-arriving picture of the last two seconds, so pictures produced or
  * drawn unevenly are shown evenly, but it never exceeds the earliest by more
  * than one game frame: the added latency is bounded by one period. */
 const paced = {
-  queue: [] as { pixels: Uint8Array; due: number; marks: N64InputMark[] }[],
+  queue: [] as {
+    pixels: Uint8Array;
+    width?: number;
+    height?: number;
+    due: number;
+    marks: N64InputMark[];
+  }[],
   window: [] as number[],
   // The game's own frame period: the median guest time between pictures
   // (40 ms for a 25 Hz PAL game, 33 ms for 30 Hz NTSC), not a fixed value.
@@ -152,7 +158,13 @@ function framePeriod(): number {
   const sorted = [...paced.deltas].sort((a, b) => a - b);
   return sorted.length ? Math.min(100, Math.max(10, sorted[sorted.length >> 1]!)) : 40;
 }
-function arrive(pixels: Uint8Array, frameTicks: number, marks: N64InputMark[]): void {
+function arrive(
+  pixels: Uint8Array,
+  frameTicks: number,
+  marks: N64InputMark[],
+  width?: number,
+  height?: number,
+): void {
   const guest = frameTicks / 93750,
     needed = performance.now() - guest,
     w = paced.window;
@@ -178,6 +190,8 @@ function arrive(pixels: Uint8Array, frameTicks: number, marks: N64InputMark[]): 
     const floor = Math.min(...w);
     paced.queue.push({
       pixels,
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
       due: guest + Math.min(Math.max(...w), floor + period),
       marks,
     });
@@ -189,7 +203,13 @@ function arrive(pixels: Uint8Array, frameTicks: number, marks: N64InputMark[]): 
   }
   const floor = Math.min(...w),
     offset = Math.min(Math.max(...w), floor + period);
-  paced.queue.push({ pixels, due: guest + offset, marks });
+  paced.queue.push({
+    pixels,
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+    due: guest + offset,
+    marks,
+  });
 }
 function presentDue(): void {
   const now = performance.now();
@@ -203,7 +223,7 @@ function presentDue(): void {
   }
   if (chosen) {
     pendingMarks.push(...chosen.marks);
-    present(chosen.pixels);
+    present(chosen.pixels, chosen.width, chosen.height);
   }
 }
 // Measured key presses travelling with the next picture to be presented.
@@ -233,8 +253,8 @@ if (measure) {
     snapshot: () => ({ ...measure, audio: { ...audio.stats, active: audio.active } }),
   };
 }
-function present(pixels: Uint8Array): void {
-  draw(pixels);
+function present(pixels: Uint8Array, width?: number, height?: number): void {
+  draw(pixels, width, height);
   if (measure) {
     const at = epoch();
     measure.presented.push(at);
@@ -242,7 +262,11 @@ function present(pixels: Uint8Array): void {
     pendingMarks = [];
   }
 }
-function draw(pixels: Uint8Array): void {
+function draw(pixels: Uint8Array, width?: number, height?: number): void {
+  if (width && height && (canvas.width !== width || canvas.height !== height)) {
+    canvas.width = width;
+    canvas.height = height;
+  }
   context!.putImageData(
     new ImageData(Uint8ClampedArray.from(pixels), canvas.width, canvas.height),
     0,
@@ -435,7 +459,7 @@ function animate(): void {
     input();
   }
   if (pendingPixels) {
-    present(pendingPixels);
+    present(pendingPixels.pixels, pendingPixels.width, pendingPixels.height);
     pendingPixels = undefined;
   }
   presentDue();
@@ -544,7 +568,7 @@ async function start(): Promise<void> {
       const first = !ready && !started;
       ready = true;
       rdramRegion.size = message.ramBytes;
-      draw(message.pixels);
+      draw(message.pixels, message.width, message.height);
       play.disabled = false;
       const automatic = !restart;
       restart = false;
@@ -562,12 +586,16 @@ async function start(): Promise<void> {
         measure?.arrived.push(epoch());
         if (presentImmediately) {
           pendingMarks.push(...marks);
-          present(message.pixels);
+          present(message.pixels, message.width, message.height);
         } else if (presentNewest || message.frameTicks === undefined) {
           pendingMarks.push(...marks);
-          pendingPixels = message.pixels;
+          pendingPixels = {
+            pixels: message.pixels,
+            ...(message.width !== undefined ? { width: message.width } : {}),
+            ...(message.height !== undefined ? { height: message.height } : {}),
+          };
         } else {
-          arrive(message.pixels, message.frameTicks, marks);
+          arrive(message.pixels, message.frameTicks, marks, message.width, message.height);
         }
       } else {
         pendingMarks.push(...marks);

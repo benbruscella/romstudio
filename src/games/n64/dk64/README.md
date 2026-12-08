@@ -13,7 +13,7 @@ The second N64 cartridge, added under #11 so N64 machine code can be separated f
 | Save      | 4 Kbit EEPROM                                                                 | the release's documented save type; the game sends an EEPROM status request on joybus channel 4 during boot                   |
 | Microcode | F3DEX2, "F3DEX fifo 2.07" (Yasumoto 1998), plus L3DEX                         | version strings in RDRAM after the game inflates its code; its graphics tasks write RDP commands to a FIFO in RDRAM           |
 
-**Delivery: local.** The recipe pins the image and the tests run where it is installed (`roms/n64/dk64/`). It is not sealed into the CI media bundle or published with the site, because shipping it is the owner's decision ([ROMS.md](../../../../docs/ROMS.md#local-studies)).
+**Delivery: site.** The recipe pins the image (`roms/n64/dk64/`) alongside the console PIF boot IMEM (`roms/n64/console/pif-boot-imem.bin`), and DK64 is packaged and verified for the site like Super Mario 64.
 
 ## How far it runs
 

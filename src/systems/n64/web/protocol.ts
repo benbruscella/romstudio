@@ -51,10 +51,12 @@ export type N64DeskRequest =
   | { op: 'restart' };
 export type N64WorkerReply =
   /** `ramBytes`: installed RDRAM, from the cartridge's declared hardware. */
-  | { type: 'ready'; pixels: Uint8Array; ramBytes: number }
+  | { type: 'ready'; pixels: Uint8Array; ramBytes: number; width: number; height: number }
   | {
       type: 'update';
       pixels?: Uint8Array;
+      width?: number;
+      height?: number;
       /** Play tier: guest ticks when this picture's task was produced. */
       frameTicks?: number;
       audio: Float32Array;
