@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { syntheticN64Hardware } from './hardware.js';
 import assert from 'node:assert/strict';
 import { N64System } from './system.js';
 import { clearN64Trace, compactN64Checkpoint } from './checkpoint.js';
@@ -8,7 +9,10 @@ test('discarding N64 traces preserves pending DMA, PCM and original clock execut
   const cartridge = Uint8Array.from({ length: 128 }, (_, i) => i),
     outputs: number[][] = [[], []];
   const make = (index: number) => {
-    const system = new N64System(cartridge, 0x80000000, 512),
+    const system = new N64System(cartridge, 0x80000000, {
+        ...syntheticN64Hardware,
+        eepromBytes: 512,
+      }),
       m = system.memory;
     m.ram.write32(0, 0x1000ffff);
     m.ram.write32(4, 0);

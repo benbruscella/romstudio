@@ -1,4 +1,5 @@
 import { Vr4300Gap, Vr4300Ram, type Vr4300Memory } from '../../runtime/vr4300.js';
+import { checkN64Hardware, n64VideoClockHz, type N64Hardware } from './hardware.js';
 import { N64Interrupts } from './interrupts.js';
 import { N64Video } from './video.js';
 import { N64Peripheral } from './peripheral.js';
@@ -13,38 +14,62 @@ export class N64Memory implements Vr4300Memory {
   /** Clock owner synchronizes elapsed device time before MMIO/inspection. */
   beforeDeviceAccess: (() => void) | undefined;
 
-  readonly ram = new Vr4300Ram();
-  private readonly ramView = new DataView(
-    this.ram.bytes.buffer,
-    this.ram.bytes.byteOffset,
-    this.ram.bytes.byteLength,
-  );
+  readonly ram: Vr4300Ram;
+  private readonly ramView: DataView;
   readonly pif = new Uint8Array(64);
   readonly interrupts = new N64Interrupts();
-  readonly display = new N64Display(
-    this.ram.bytes,
-    (address) => this.signal.memory[address & 0xfff]!,
-    () => {
-      this.interrupts.pending |= 32;
-    },
-  );
-  readonly video = new N64Video(() => {
-    this.interrupts.pending |= 8;
-  });
+  /** RDRAM interface registers (RI_MODE … RI_WERROR at 0x04700000), kept as
+   * plain storage: RDRAM timing and refresh are not modelled. A nonzero
+   * RI_SELECT (0x0470000c) tells IPL3 that RDRAM is already configured. */
+  readonly rdramInterface = new Uint32Array(8);
+  readonly display: N64Display;
+  readonly video: N64Video;
   readonly peripheral: N64Peripheral;
   readonly serial: N64Serial;
-  readonly audio = new N64Audio(this.ram.bytes, (asserted) => {
-    this.interrupts.pending = asserted ? this.interrupts.pending | 4 : this.interrupts.pending & ~4;
-  });
-  readonly signal = new N64Signal(this.ram.bytes, (asserted) => {
-    this.interrupts.pending = asserted ? this.interrupts.pending | 1 : this.interrupts.pending & ~1;
-  });
+  readonly audio: N64Audio;
+  readonly signal: N64Signal;
   private readonly pifView = new DataView(this.pif.buffer);
   private readonly cartridge: Uint8Array;
   private readonly cartridgeView: DataView;
   readonly accesses: { write: boolean; address: number; value: number }[] = [];
 
-  constructor(cartridge: Uint8Array, eepromBytes: 0 | 512 | 2048 = 0) {
+  /** `hardware`: the cartridge's declared console facts (hardware.ts). */
+  constructor(
+    cartridge: Uint8Array,
+    readonly hardware: N64Hardware,
+  ) {
+    checkN64Hardware(hardware);
+    const clockHz = n64VideoClockHz[hardware.tvType];
+    this.ram = new Vr4300Ram(hardware.ramBytes);
+    this.video = new N64Video(() => {
+      this.interrupts.pending |= 8;
+    }, clockHz);
+    this.ramView = new DataView(
+      this.ram.bytes.buffer,
+      this.ram.bytes.byteOffset,
+      this.ram.bytes.byteLength,
+    );
+    this.display = new N64Display(
+      this.ram.bytes,
+      (address) => this.signal.memory[address & 0xfff]!,
+      () => {
+        this.interrupts.pending |= 32;
+      },
+    );
+    this.audio = new N64Audio(
+      this.ram.bytes,
+      (asserted) => {
+        this.interrupts.pending = asserted
+          ? this.interrupts.pending | 4
+          : this.interrupts.pending & ~4;
+      },
+      clockHz,
+    );
+    this.signal = new N64Signal(this.ram.bytes, (asserted) => {
+      this.interrupts.pending = asserted
+        ? this.interrupts.pending | 1
+        : this.interrupts.pending & ~1;
+    });
     this.cartridge = cartridge.slice();
     this.cartridgeView = new DataView(this.cartridge.buffer);
     this.peripheral = new N64Peripheral(this.ram.bytes, this.cartridge, (asserted) => {
@@ -60,7 +85,7 @@ export class N64Memory implements Vr4300Memory {
           ? this.interrupts.pending | 2
           : this.interrupts.pending & ~2;
       },
-      eepromBytes,
+      hardware.eepromBytes,
     );
   }
 
@@ -130,6 +155,11 @@ export class N64Memory implements Vr4300Memory {
       this.accesses.push({ write: false, address, value });
       return value;
     }
+    if (address >= 0x04700000 && address <= 0x0470001c) {
+      value = this.rdramInterface[(address - 0x04700000) >>> 2]!;
+      this.accesses.push({ write: false, address, value });
+      return value;
+    }
     switch (address) {
       case 0x04300000:
         value = this.interrupts.mode;
@@ -194,6 +224,11 @@ export class N64Memory implements Vr4300Memory {
     }
     if ([0x04800000, 0x04800004, 0x04800010, 0x04800018].includes(address)) {
       this.serial.write(address - 0x04800000, word);
+      this.accesses.push({ write: true, address, value: word });
+      return;
+    }
+    if (address >= 0x04700000 && address <= 0x0470001c) {
+      this.rdramInterface[(address - 0x04700000) >>> 2] = word;
       this.accesses.push({ write: true, address, value: word });
       return;
     }
@@ -337,6 +372,7 @@ export class N64Memory implements Vr4300Memory {
     this.beforeDeviceAccess?.();
     return {
       pif: [...this.pif],
+      rdramInterface: [...this.rdramInterface],
       interrupts: this.interrupts.snapshot(),
       video: this.video.snapshot(),
       peripheral: this.peripheral.snapshot(),
@@ -350,6 +386,8 @@ export class N64Memory implements Vr4300Memory {
   /** RDRAM and SP memory bytes are restored separately from device state. */
   restore(state: ReturnType<N64Memory['snapshot']>): void {
     this.pif.set(state.pif);
+    // Checkpoints from before the RI registers existed restore them as zero.
+    this.rdramInterface.fill(0).set(state.rdramInterface ?? []);
     Object.assign(this.interrupts, state.interrupts);
     this.video.restore(state.video);
     this.peripheral.restore(state.peripheral);

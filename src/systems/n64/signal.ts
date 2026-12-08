@@ -17,6 +17,10 @@ export class N64Signal {
   readonly view = new DataView(this.memory.buffer);
   memoryAddress = 0;
   dramAddress = 0;
+  /** Software wrote an address register after the last length write. A
+   * finishing transfer then leaves the registers alone, so a transfer being
+   * programmed keeps its addresses. */
+  private addressesWritten = false;
   status = 1; // HALT
   pc = 0;
   semaphore = 0;
@@ -76,10 +80,12 @@ export class N64Signal {
   write(offset: number, word: number): void {
     if (offset === 0) {
       this.memoryAddress = word & 0x1ff8;
+      this.addressesWritten = true;
       return;
     }
     if (offset === 4) {
       this.dramAddress = word & 0xfffff8;
+      this.addressesWritten = true;
       return;
     }
     if (offset === 0x1c) {
@@ -153,6 +159,7 @@ export class N64Signal {
         'SP DMA queue is full or the transfer exceeds RDRAM.',
       );
     }
+    this.addressesWritten = false;
     this.queue.push({
       memory: this.memoryAddress,
       dram: this.dramAddress,
@@ -196,8 +203,10 @@ export class N64Signal {
       memory = (memory + active.length) & 0xfff;
       dram += active.length + active.skip;
     }
-    this.memoryAddress = bank | memory;
-    this.dramAddress = dram;
+    if (!this.addressesWritten) {
+      this.memoryAddress = bank | memory;
+      this.dramAddress = dram;
+    }
     this.transfers.push({
       memory: active.memory,
       dram: active.dram,
@@ -213,6 +222,7 @@ export class N64Signal {
     return {
       memoryAddress: this.memoryAddress,
       dramAddress: this.dramAddress,
+      addressesWritten: this.addressesWritten,
       status: this.status,
       pc: this.pc,
       semaphore: this.semaphore,
@@ -229,6 +239,7 @@ export class N64Signal {
   restore(state: ReturnType<N64Signal['snapshot']>): void {
     this.memoryAddress = state.memoryAddress;
     this.dramAddress = state.dramAddress;
+    this.addressesWritten = state.addressesWritten ?? false;
     this.status = state.status;
     this.pc = state.pc;
     this.semaphore = state.semaphore;

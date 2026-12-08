@@ -100,3 +100,56 @@ test('a not-taken branch-likely nullifies its slot and a changed word refuses th
   assert.equal(blocks.get(0x80001000)!(cpu, new Int32Array(cpu.registers.buffer), view), 0);
   assert.equal(cpu.pc, 0x80001000);
 });
+
+test('inline ADDI and ADD match the reference, and overflow traps the same way', async () => {
+  const sums = [
+    0x2008fffb, // ADDI  $t0, $zero, -5
+    0x21090007, // ADDI  $t1, $t0, 7
+    0x01095020, // ADD   $t2, $t0, $t1
+    0x03e00008, // JR    $ra
+    0x214b0001, // ADDI  $t3, $t2, 1        ; delay slot
+  ];
+  const { reference, compiled } = await compare(0x80001000, sums);
+  assert.deepEqual([...compiled.cpu.registers], [...reference.cpu.registers]);
+  const overflow = [
+    0x3c087fff, // LUI   $t0, $7fff
+    0x3508ffff, // ORI   $t0, $t0, $ffff
+    0x21090001, // ADDI  $t1, $t0, 1        ; overflows
+    0x03e00008, // JR    $ra
+    0x00000000, // NOP
+  ];
+  const { instructions, machine } = program(0x80001000, overflow);
+  const steps = new Map(instructions.map((i) => [i.address, compileVr4300(i)]));
+  const expected = machine();
+  const stop = (run: () => void) => {
+    try {
+      run();
+    } catch (error) {
+      const gap = error as { kind: string; pc: number };
+      return { kind: gap.kind, pc: gap.pc };
+    }
+    return undefined;
+  };
+  const referenceStop = stop(() => {
+    while (steps.has(expected.cpu.pc)) {
+      steps.get(expected.cpu.pc)!(expected.cpu);
+    }
+  });
+  const emitted = emitVr4300Blocks(instructions, [0x80001000]);
+  const module = (await import(
+    'data:text/javascript,' + encodeURIComponent(emitted.parts[0]!)
+  )) as {
+    blocks: Map<number, Block>;
+  };
+  const actual = machine();
+  const block = stop(() =>
+    module.blocks.get(0x80001000)!(
+      actual.cpu,
+      new Int32Array(actual.cpu.registers.buffer),
+      new DataView(actual.ram.bytes.buffer),
+    ),
+  );
+  assert.deepEqual(referenceStop, { kind: 'integer-overflow', pc: 0x80001008 });
+  assert.deepEqual(block, referenceStop);
+  assert.deepEqual([...actual.cpu.registers], [...expected.cpu.registers]);
+});

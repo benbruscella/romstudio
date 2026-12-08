@@ -66,6 +66,43 @@ Browser input is a neutral set of pressed controls. The selected system converts
 
 Node analysis can compile recovered instructions while exploring a trace. Static browser output contains only emitted functions and execution support. Per-route child processes isolate analysis heaps. A failed comparison or error fails the build; a native V8 crash reruns the same deterministic analysis at most twice, still checked in full. Node runs with `--no-concurrent-sparkplug`: V8's concurrent Sparkplug compilation of the very large generated code crashes natively, while the optimizing tiers are stable. This is not a correctness fallback.
 
+## Systems and cartridges
+
+One game cannot show which of its assumptions belong to the machine. Each system therefore needs **at least three cartridges** (or disks). The second and third are where machine code is separated from cartridge facts. The rules:
+
+1. **Cartridge facts live in the recipe.** Anything that differs between releases on the same hardware is declared in `src/games/<system>/<game>/recipe.json` and read by the machine. Machine code does not hard-code it. Examples:
+   - N64: RDRAM size (4 MiB, or 8 MiB with the Expansion Pak), TV type and video clock, CIC and boot program, entry point, save type and size, byte order, microcode.
+   - NES: board wiring, mirroring, PRG/CHR sizes, NTSC or PAL timing.
+   - C64: disk format, loader, PAL or NTSC.
+2. **Machine code never names a game.** `src/systems/`, `src/runtime/` and `src/transpiler/` do not import from `src/games/`; [`architecture.test.ts`](../src/architecture.test.ts) enforces this. They also contain no game identifiers or game-specific constants. Comments may cite a game as evidence for a hardware behaviour. High-level microcode implementations are keyed by the microcode's bytes, not by the game that ships it.
+3. **Start-up is shared.** The state a console's boot program or KERNAL leaves behind (for N64, the post-IPL3 RDRAM contents and `osTvType`/`osRomBase`/`osMemSize`) is built by the system from recipe facts. A game study only adds what is genuinely its own.
+4. **Unsupported hardware stops by name.** A cartridge that needs something the machine lacks (an Expansion Pak, a CIC challenge, a save type, a mapper) stops with a diagnostic naming it. The machine never guesses or substitutes another game's value.
+5. **Lift before you add.** When a new cartridge contradicts a hard-coded value, first move that value into the recipes, with every existing game still passing its tests. Only then add the new game's code.
+6. **Every cartridge has the same minimum:**
+   - a pinned recipe (raw and canonical hashes, release identity);
+   - a row in [ROMS.md](ROMS.md);
+   - an identification check;
+   - a boot test that skips when the media is not installed, and records how far the shared machine runs it;
+   - a README stating what is and is not verified.
+
+### N64: SM64 assumptions lifted under #11
+
+Super Mario 64 was the only N64 cartridge until Donkey Kong 64 (USA) was added under #11. Console facts now reach the machine as one required, typed value, `N64Hardware` ([`hardware.ts`](../src/systems/n64/hardware.ts)): RDRAM size, TV type and EEPROM size. It comes from each recipe's `hardware` section, and N64 packages carry it in `checkpoint.json`. TypeScript rejects a machine built without it, so no SM64 value can be picked up by default. Synthetic machine tests use `syntheticN64Hardware`.
+
+| Former SM64 assumption      | Now                                                                                                               |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| RDRAM is 4 MiB              | `hardware.ramBytes` sizes RDRAM, the player's launch check and the ROM Desk region                                |
+| PAL video clock (49.66 MHz) | the VI and the audio DAC take the clock for `hardware.tvType` (PAL 49.656530, NTSC 48.681812, MPAL 48.628316 MHz) |
+| 512-byte EEPROM             | `hardware.eepromBytes`                                                                                            |
+| 40 ms game frame            | the paced presenter and `roms measure` use the game's own period, the median guest time between frames            |
+| SM64-only post-IPL3 fixture | shared and recipe-driven ([`startup.ts`](../src/systems/n64/startup.ts)); checked against SM64's own IPL3         |
+| CIC assumed 6102            | `cartridge.cic` in the recipe, checked against the boot code's CRC32; the PIF seed comes from it                  |
+
+Still open:
+
+- **IPL3 runs, but builds still declare its result.** [`runN64Ipl3`](../src/systems/n64/startup.ts) runs a cartridge's own boot code from SP DMEM, starting from the PIF's hand-off: the CIC seed and TV type in registers, and RDRAM already configured. SM64's CIC-6102 IPL3 reaches the entry in 6.28 M instructions and leaves exactly the declared start-up's loaded megabyte and low-memory words, which an integration test checks. CIC-6105 IPL3 decrypts an RSP routine with the eight words the console boot ROM leaves in IMEM. Those are console bytes, supplied locally as a [console input](ROMS.md#console-inputs) and pinned by hash. With them, DK64's IPL3 reaches the entry in 7.77 M instructions and the game runs on to the RDP's first unimplemented command. Builds still use the declared start-up; SM64 needs no console input.
+- **Microcode coverage.** High-level microcode (aspMain audio ABI 1, and Fast3D as shipped in SM64 EU) is correctly keyed by hash. Other microcode runs as original code until implemented; DK64 is expected to use F3DEX2.
+
 ## Verification and honesty
 
 Original instruction recovery and exported static replay must agree on CPU state, RAM, devices, recorded input and capture-enabled pixels/audio. Independent synthetic tests check hardware rules and arithmetic. Comparing two executions of our own hardware model establishes internal consistency, not independent hardware accuracy. A play tier is checked against the reference tier on recorded routes; that comparison establishes agreement between our two tiers, not hardware accuracy for either.

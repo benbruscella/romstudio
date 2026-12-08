@@ -245,25 +245,31 @@ export class RspMachine {
       return;
     }
     if (kind === 'PV' || kind === 'UV') {
-      if (element !== 0 || (address & 7) !== 0) {
-        this.gap(
-          'vector-memory-element',
-          'Packed loads currently require byte element zero and an eight-byte-aligned DMEM address.',
-        );
-      }
       // Packed vertex colors become eight fixed-point lanes. LUV leaves a
-      // zero sign bit (bits 14:7); LPV places the byte in bits 15:8.
-      for (let lane = 0; lane < 8; lane++) {
-        if (store) {
+      // zero sign bit (bits 14:7); LPV places the byte in bits 15:8. Loads
+      // read the aligned doubleword pair, rotated by the address's low bits
+      // less the element. Stores walk elements e..e+7: one half of the
+      // 16-element cycle writes each lane's high byte, the other its bits
+      // 14:7; SPV and SUV swap the halves.
+      const shift = kind === 'PV' ? 8 : 7;
+      if (store) {
+        for (let index = element; index < element + 8; index++) {
+          const high = (index & 15) < 8 === (kind === 'PV');
           this.bus.writeByte(
-            (address + lane) & 4095,
-            (this.vector.lane(register, lane) >>> (kind === 'PV' ? 8 : 7)) & 255,
+            (address + index - element) & 4095,
+            high
+              ? this.vector.byte(register, (index & 7) << 1)
+              : (this.vector.lane(register, index & 7) >>> 7) & 255,
           );
-        } else {
+        }
+      } else {
+        const aligned = address & ~7,
+          rotate = (address & 7) - element;
+        for (let lane = 0; lane < 8; lane++) {
           this.vector.setLane(
             register,
             lane,
-            this.bus.readByte((address + lane) & 4095) << (kind === 'PV' ? 8 : 7),
+            this.bus.readByte((aligned + ((rotate + lane) & 15)) & 4095) << shift,
           );
         }
       }

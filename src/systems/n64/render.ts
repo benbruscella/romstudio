@@ -6,6 +6,9 @@ export function renderN64ColorImage(
   ram: Uint8Array,
   image: { format: number; size: number; width: number; address: number },
   height: number,
+  /** Rows [top, bottom) only, for a play tier band worker. */
+  top = 0,
+  bottom = height,
 ): Uint8Array {
   if (image.format !== 0 || (image.size !== 2 && image.size !== 3)) {
     throw new Vr4300Gap(
@@ -29,11 +32,12 @@ export function renderN64ColorImage(
       'The color image exceeds installed RDRAM.',
     );
   }
-  const rgba = new Uint8Array(image.width * height * 4),
+  const first = top * image.width,
+    rgba = new Uint8Array(image.width * (bottom - top) * 4),
     view = new DataView(ram.buffer, ram.byteOffset, ram.byteLength);
-  for (let pixel = 0; pixel < image.width * height; pixel++) {
+  for (let pixel = first; pixel < image.width * bottom; pixel++) {
     const source = image.address + pixel * bytes,
-      target = pixel * 4;
+      target = (pixel - first) * 4;
     if (bytes === 2) {
       const packed = view.getUint16(source, false);
       for (let channel = 0; channel < 3; channel++) {

@@ -7,11 +7,19 @@ export interface N64Input {
   stickY?: number;
 }
 
+/** One step of a recorded route: from controller poll `poll` on, hold `input`. */
+export interface N64RouteEvent {
+  poll: number;
+  input: N64Input;
+}
+
 export class N64Controls {
   private held = new Set<string>();
   private readonly latched = new Map<string, number>();
   private x = 0;
   private y = 0;
+  private route: readonly N64RouteEvent[] | undefined;
+  private routeIndex = 0;
   polls = 0;
 
   clear(): void {
@@ -20,7 +28,38 @@ export class N64Controls {
     this.x = this.y = 0;
   }
 
+  /** Replay a route keyed by controller poll, so every run gives the game the
+   * same inputs at the same guest frames regardless of host speed. Browser
+   * input is ignored while a route is active. */
+  setRoute(route: readonly N64RouteEvent[]): void {
+    for (let i = 0; i < route.length; i++) {
+      const event = route[i]!;
+      if (
+        !Number.isInteger(event.poll) ||
+        event.poll < 0 ||
+        (i > 0 && event.poll < route[i - 1]!.poll) ||
+        !Array.isArray(event.input?.pressed)
+      ) {
+        throw new Error('A route needs input events in poll order.');
+      }
+    }
+    this.clear();
+    this.route = route;
+    this.routeIndex = 0;
+  }
+
+  get routeActive(): boolean {
+    return this.route !== undefined;
+  }
+
   update(input: N64Input): void {
+    if (this.route) {
+      return;
+    }
+    this.apply(input);
+  }
+
+  private apply(input: N64Input): void {
     const next = new Set(input.pressed);
     for (const code of next) {
       if (!this.held.has(code)) {
@@ -33,6 +72,14 @@ export class N64Controls {
   }
   sample() {
     this.polls++;
+    if (this.route) {
+      while (
+        this.routeIndex < this.route.length &&
+        this.route[this.routeIndex]!.poll <= this.polls
+      ) {
+        this.apply(this.route[this.routeIndex++]!.input);
+      }
+    }
     const keys = new Set(this.held);
     for (const [code, until] of this.latched) {
       if (this.polls <= until) {

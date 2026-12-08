@@ -17,15 +17,45 @@ import type { RdpPlane, RdpTriangle } from './rdp-triangle.js';
  * manual (matrices, lights, fog and texture generation).
  */
 
-/** Fast3D "RSP SW Version: 2.0D, 04-01-96", identified by FNV-1a hashes of
- * the exact text (IMEM) and data (DMEM) images that a graphics task loads. */
-export const fast3dMicrocode = {
+/** A graphics microcode this file implements, identified by FNV-1a hashes
+ * of the exact text (IMEM) and data (DMEM) images that a task loads.
+ * `dialect` selects the display-list encoding: Fast3D, or F3DEX2 (gbi.h
+ * with F3DEX_GBI_2). */
+export interface GraphicsMicrocode {
+  readonly name: string;
+  readonly dialect: 'fast3d' | 'f3dex2';
+  readonly textBytes: number;
+  readonly text: number;
+  readonly dataBytes: number;
+  readonly data: number;
+  /** RSP instructions a task takes on the original microcode, estimated
+   * from its work: constant + per command + per vertex + per drawn triangle.
+   * Absent: the task completes when it starts. */
+  readonly cost?: readonly [number, number, number, number];
+}
+
+/** Fast3D "RSP SW Version: 2.0D, 04-01-96" (Super Mario 64). */
+export const fast3dMicrocode: GraphicsMicrocode = {
   name: 'Fast3D 2.0D',
+  dialect: 'fast3d',
   textBytes: 0x1000,
   text: 0xe8812872,
   dataBytes: 0x800,
   data: 0xc5a5d5a5,
-} as const;
+};
+
+/** "RSP Gfx ucode F3DEX fifo 2.07 Yoshitaka Yasumoto 1998" (Donkey Kong 64). */
+export const f3dex2Microcode: GraphicsMicrocode = {
+  name: 'F3DEX2 fifo 2.07',
+  dialect: 'f3dex2',
+  textBytes: 0x1000,
+  text: 0xde704b14,
+  dataBytes: 0x800,
+  data: 0x786c0384,
+  // Fitted to 533 unyielded DK64 intro tasks run on the microcode
+  // (median error 10%, p90 17%, total within 0.1%).
+  cost: [12604, 39, 160, 31],
+};
 
 export function fnv1a(bytes: Uint8Array, offset: number, length: number): number {
   let hash = 0x811c9dc5;
@@ -74,8 +104,23 @@ const PX = 0,
   PW = 9,
   projected = 10;
 
+// Fast3D keeps ten display-list returns and ten matrices; F3DEX2 eighteen
+// returns, and a matrix stack in RDRAM bounded here at 32.
 const displayListDepth = 10,
-  matrixDepth = 10;
+  f3dex2DisplayListDepth = 18,
+  vertexSlots = 32;
+
+/** F3DEX2 geometry-mode bits as the Fast3D bits this file tests. LOD and
+ * clipping flags change nothing here; clipping always runs. */
+function fromF3dex2Geometry(bits: number): number {
+  return (
+    (bits & (geometryZBuffer | geometryShade)) |
+    (bits & 0x200 ? geometryCullFront : 0) |
+    (bits & 0x400 ? geometryCullBack : 0) |
+    (bits & (geometryFog | geometryLighting | geometryTextureGen | geometryTextureGenLinear)) |
+    (bits & 0x200000 ? geometrySmooth : 0)
+  );
+}
 
 /** Where a completed task's RDP work goes: the same thread's display, or a
  * stream for a parallel RDP worker. `load` names the RDRAM bytes that the
@@ -114,10 +159,13 @@ const texelBits = [4, 8, 16, 32];
 export class Fast3dTasks {
   /** Host observations; excluded from architectural checkpoints. */
   readonly stats = { tasks: 0, fallbacks: 0, triangles: 0, lastFallback: '' };
+  /** The last task's work, for a duration estimate: display-list commands,
+   * vertices loaded, triangles requested and triangles drawn. */
+  readonly work = { commands: 0, vertices: 0, requested: 0, drawn: 0 };
   private readonly view: DataView;
   private readonly segments = new Uint32Array(16);
   private readonly modelview = new Float64Array(16);
-  private readonly stack = new Float64Array(16 * matrixDepth);
+  private readonly stack = new Float64Array(16 * 32);
   private stackDepth = 0;
   private readonly projection = new Float64Array(16);
   private readonly combined = new Float64Array(16);
@@ -143,10 +191,15 @@ export class Fast3dTasks {
   private lightsDirty = true;
   private fogMultiplier = 0;
   private fogOffset = 0;
-  private readonly vertices = new Float64Array(16 * attributes);
-  private readonly polygon = new Float64Array(8 * attributes);
-  private readonly clipped = new Float64Array(8 * attributes);
-  private readonly screen = new Float64Array(8 * projected);
+  private readonly vertices = new Float64Array(vertexSlots * attributes);
+  /** F3DEX2: the geometry word in its own encoding, and RDPHALF_1. */
+  private geometryRaw = 0;
+  private rdpHalf1 = 0;
+  private readonly polygon = new Float64Array(10 * attributes);
+  private readonly clipped = new Float64Array(10 * attributes);
+  private readonly screen = new Float64Array(10 * projected);
+  /** G_MW_CLIP guard-band ratio applied to the X and Y planes. */
+  private clipRatio = 1;
   /** The polygon buffer that holds the last clipping result. */
   private clippedSource = this.polygon;
   private readonly operations: RdpOperation[] = [];
@@ -154,15 +207,21 @@ export class Fast3dTasks {
   private imageWidth = 1;
   private imageAddress = 0;
 
+  private readonly slots: number;
+  private readonly matrixDepth: number;
+
   constructor(
     private readonly ram: Uint8Array,
     private readonly sink: RdpSink,
+    private readonly microcode: GraphicsMicrocode = fast3dMicrocode,
   ) {
     this.view = new DataView(ram.buffer, ram.byteOffset, ram.byteLength);
+    this.slots = microcode.dialect === 'f3dex2' ? 32 : 16;
+    this.matrixDepth = microcode.dialect === 'f3dex2' ? 32 : 10;
   }
 
   /** True when the OSTask in DMEM is a fresh graphics task for the
-   * recognized Fast3D text and data images. Resumed (yielded) tasks keep
+   * recognized microcode's text and data images. Resumed (yielded) tasks keep
    * their saved microcode state, so they stay on the original instructions. */
   recognizes(dmem: DataView): boolean {
     const type = dmem.getUint32(0xfc0, false),
@@ -174,15 +233,16 @@ export class Fast3dTasks {
     if (type !== 1 || (flags & 1) !== 0) {
       return false;
     }
-    if (textBytes !== fast3dMicrocode.textBytes || dataBytes !== fast3dMicrocode.dataBytes) {
+    const microcode = this.microcode;
+    if (textBytes !== microcode.textBytes || dataBytes !== microcode.dataBytes) {
       return false;
     }
     if (text + textBytes > this.ram.length || data + dataBytes > this.ram.length) {
       return false;
     }
     return (
-      fnv1a(this.ram, text, textBytes) === fast3dMicrocode.text &&
-      fnv1a(this.ram, data, dataBytes) === fast3dMicrocode.data
+      fnv1a(this.ram, text, textBytes) === microcode.text &&
+      fnv1a(this.ram, data, dataBytes) === microcode.data
     );
   }
 
@@ -192,10 +252,34 @@ export class Fast3dTasks {
     return this.recognizes(dmem) && this.runList(dmem.getUint32(0xff0, false) & 0xffffff);
   }
 
+  /** Interprets a recognized task now and returns its RDP output for later,
+   * with the CPU ticks the microcode would take (RSP at 2/3 of the CPU clock).
+   * The caller commits the output when that time has passed. */
+  start(dmem: DataView): { ticks: number; complete: () => void } | false {
+    if (!this.recognizes(dmem) || !this.prepare(dmem.getUint32(0xff0, false) & 0xffffff)) {
+      return false;
+    }
+    const cost = this.microcode.cost,
+      w = this.work,
+      instructions = cost
+        ? cost[0] + cost[1] * w.commands + cost[2] * w.vertices + cost[3] * w.drawn
+        : 0;
+    return { ticks: Math.ceil(instructions * 1.5), complete: () => this.commit() };
+  }
+
   /** Interprets one task's display list from its RDRAM address. Output
    * reaches the sink only when the whole list succeeds. */
   runList(start: number): boolean {
+    if (!this.prepare(start)) {
+      return false;
+    }
+    this.commit();
+    return true;
+  }
+
+  private prepare(start: number): boolean {
     this.reset();
+    this.operations.length = 0;
     try {
       this.interpret(start);
     } catch (error) {
@@ -207,6 +291,10 @@ export class Fast3dTasks {
       }
       throw error;
     }
+    return true;
+  }
+
+  private commit(): void {
     const sink = this.sink;
     for (const operation of this.operations) {
       if (operation instanceof TextureLoad) {
@@ -220,12 +308,12 @@ export class Fast3dTasks {
     this.operations.length = 0;
     sink.finish();
     this.stats.tasks++;
-    return true;
   }
 
   /** Each task reloads the microcode's DMEM image, so its state starts from
    * the data image defaults: other modes $EF080CFF/$00000000, empty segments. */
   private reset(): void {
+    this.work.commands = this.work.vertices = this.work.requested = this.work.drawn = 0;
     this.segments.fill(0);
     identity(this.modelview);
     identity(this.projection);
@@ -234,6 +322,9 @@ export class Fast3dTasks {
     this.viewportScale.fill(0);
     this.viewportTranslate.fill(0);
     this.geometry = 0;
+    this.geometryRaw = 0;
+    this.rdpHalf1 = 0;
+    this.clipRatio = 1;
     this.otherHigh = 0x080cff;
     this.otherLow = 0;
     this.textureOn = false;
@@ -266,6 +357,10 @@ export class Fast3dTasks {
   }
 
   private interpret(start: number): void {
+    if (this.microcode.dialect === 'f3dex2') {
+      this.interpretF3dex2(start);
+      return;
+    }
     const view = this.view,
       returns = new Uint32Array(displayListDepth);
     let depth = 0,
@@ -280,17 +375,18 @@ export class Fast3dTasks {
         w1 = view.getUint32(pc + 4, false),
         opcode = w0 >>> 24;
       pc += 8;
+      this.work.commands++;
       switch (opcode) {
         case 0x00: // G_SPNOOP
           break;
         case 0x01: // G_MTX
-          this.matrix(w0, w1);
+          this.matrix((w0 >>> 16) & 0xff, w1);
           break;
         case 0x03: // G_MOVEMEM
           this.moveMemory(w0, w1);
           break;
         case 0x04: // G_VTX
-          this.loadVertices(w0, w1);
+          this.loadVertices(((w0 >>> 20) & 15) + 1, (w0 >>> 16) & 15, w1);
           break;
         case 0x06: {
           // G_DL: push unless the branch flag is set.
@@ -351,9 +447,14 @@ export class Fast3dTasks {
             pc = returns[--depth]!;
           }
           break;
-        case 0xbf: // G_TRI1
-          this.triangle(w1);
+        case 0xbf: {
+          // G_TRI1: vertex indices times ten, then the flat-shading vertex.
+          const a = ((w1 >>> 16) & 0xff) / 10,
+            b = ((w1 >>> 8) & 0xff) / 10,
+            c = (w1 & 0xff) / 10;
+          this.triangle(a, b, c, w1 >>> 24);
           break;
+        }
         case 0xe4: // G_TEXRECT and G_TEXRECTFLIP, followed by RDPHALF_1/2.
         case 0xe5: {
           this.checkRange(pc, 16);
@@ -402,6 +503,303 @@ export class Fast3dTasks {
     }
   }
 
+  /** The F3DEX2 display-list encoding (gbi.h with F3DEX_GBI_2). */
+  private interpretF3dex2(start: number): void {
+    const view = this.view,
+      returns = new Uint32Array(f3dex2DisplayListDepth);
+    let depth = 0,
+      pc = start,
+      budget = 4000000;
+    const triangle = (word: number) =>
+      this.triangle(((word >>> 16) & 0xff) / 2, ((word >>> 8) & 0xff) / 2, (word & 0xff) / 2, 0);
+    const end = (): boolean => {
+      if (depth === 0) {
+        return true;
+      }
+      pc = returns[--depth]!;
+      return false;
+    };
+    for (;;) {
+      if (--budget < 0) {
+        this.unsupported('The display list did not end.');
+      }
+      this.checkRange(pc, 8);
+      const w0 = view.getUint32(pc, false),
+        w1 = view.getUint32(pc + 4, false),
+        opcode = w0 >>> 24;
+      pc += 8;
+      this.work.commands++;
+      switch (opcode) {
+        case 0x00: // G_SPNOOP
+          break;
+        case 0x01: {
+          // G_VTX: count in bits 12-19, (first + count) × 2 in bits 1-7.
+          const count = (w0 >>> 12) & 0xff,
+            last = (w0 >>> 1) & 0x7f;
+          this.loadVertices(count, last - count, w1);
+          break;
+        }
+        case 0x02: // G_MODIFYVTX: where, vertex index × 2; w1 the value.
+          this.modifyVertex((w0 >>> 16) & 0xff, (w0 & 0xffff) / 2, w1);
+          break;
+        case 0x03: // G_CULLDL: vertex indices × 2.
+          if (this.culled((w0 & 0xffff) / 2, (w1 & 0xffff) / 2) && end()) {
+            return;
+          }
+          break;
+        case 0x04: // G_BRANCH_Z: branch to RDPHALF_1 when the vertex is nearer.
+          if (this.nearerThan((w0 & 0xfff) / 2, w1 | 0)) {
+            pc = this.address(this.rdpHalf1);
+          }
+          break;
+        case 0x05: // G_TRI1
+          triangle(w0);
+          break;
+        case 0x06: // G_TRI2
+        case 0x07: // G_QUAD, sent as two triangles
+          triangle(w0);
+          triangle(w1);
+          break;
+        case 0xd7: // G_TEXTURE
+          this.textureScaleS = (w1 >>> 16) / 65536;
+          this.textureScaleT = (w1 & 0xffff) / 65536;
+          this.textureLevel = (w0 >>> 11) & 7;
+          this.textureTile = (w0 >>> 8) & 7;
+          this.textureOn = ((w0 >>> 1) & 0x7f) !== 0;
+          break;
+        case 0xd8: // G_POPMTX: w1 bytes of 64-byte matrices.
+          for (let count = w1 >>> 6; count > 0 && this.stackDepth > 0; count--) {
+            this.stackDepth--;
+            this.modelview.set(
+              this.stack.subarray(this.stackDepth * 16, this.stackDepth * 16 + 16),
+            );
+            this.combinedDirty = true;
+            this.lightsDirty = true;
+          }
+          break;
+        case 0xd9: // G_GEOMETRYMODE: keep the bits in w0, then set w1.
+          this.geometryRaw = ((this.geometryRaw & (w0 | 0xff000000)) | w1) >>> 0;
+          this.geometry = fromF3dex2Geometry(this.geometryRaw);
+          break;
+        case 0xda: {
+          // G_MTX: parameters XOR G_MTX_PUSH; push 1, load 2, projection 4.
+          const p = (w0 & 0xff) ^ 1;
+          this.matrix((p & 4 ? 1 : 0) | (p & 2) | (p & 1 ? 4 : 0), w1);
+          break;
+        }
+        case 0xdb: // G_MOVEWORD
+          this.moveWordF3dex2((w0 >>> 16) & 0xff, w0 & 0xffff, w1);
+          break;
+        case 0xdc: // G_MOVEMEM
+          this.moveMemoryF3dex2(w0, w1);
+          break;
+        case 0xde: {
+          // G_DL: push unless the branch flag is set.
+          const target = this.address(w1);
+          if (((w0 >>> 16) & 0xff) === 0) {
+            if (depth >= f3dex2DisplayListDepth) {
+              this.unsupported('Display-list nesting exceeds the microcode stack.');
+            }
+            returns[depth++] = pc;
+          }
+          pc = target;
+          break;
+        }
+        case 0xdf: // G_ENDDL
+          if (end()) {
+            return;
+          }
+          break;
+        case 0xe1: // G_RDPHALF_1: G_BRANCH_Z's target.
+          this.rdpHalf1 = w1;
+          break;
+        case 0xf1: // G_RDPHALF_2
+          break;
+        case 0xe2: // G_SETOTHERMODE_L
+        case 0xe3: {
+          // G_SETOTHERMODE_H: w0 holds 32 - shift - length and length - 1.
+          const length = (w0 & 0xff) + 1,
+            shift = 32 - ((w0 >>> 8) & 0xff) - length;
+          this.setOtherMode(opcode === 0xe3, shift, length, w1);
+          break;
+        }
+        case 0xe4: // G_TEXRECT and G_TEXRECTFLIP, followed by RDPHALF_1/2.
+        case 0xe5: {
+          this.checkRange(pc, 16);
+          if (view.getUint8(pc) !== 0xe1 || view.getUint8(pc + 8) !== 0xf1) {
+            this.unsupported('A texture rectangle lacks its RDPHALF words.');
+          }
+          this.operations.push([
+            w0,
+            w1,
+            view.getUint32(pc + 4, false),
+            view.getUint32(pc + 12, false),
+          ]);
+          pc += 16;
+          break;
+        }
+        case 0xef: // RDP SetOtherMode updates the microcode's copy too.
+          this.otherHigh = w0 & 0xffffff;
+          this.otherLow = w1;
+          this.operations.push([w0, w1]);
+          break;
+        case 0xfd: // SetTextureImage, SetDepthImage, SetColorImage use segments.
+        case 0xfe:
+        case 0xff: {
+          const address = this.address(w1);
+          if (opcode === 0xfd) {
+            this.imageSize = (w0 >>> 19) & 3;
+            this.imageWidth = (w0 & 1023) + 1;
+            this.imageAddress = address;
+          }
+          this.operations.push([w0, address]);
+          break;
+        }
+        case 0xf0: // LoadTLUT, LoadBlock and LoadTile read the texture image.
+        case 0xf3:
+        case 0xf4:
+          this.textureLoad(opcode, w0, w1);
+          this.operations.push([w0, w1]);
+          break;
+        default:
+          if (opcode >= 0xe6) {
+            this.operations.push([w0, w1]);
+            break;
+          }
+          this.unsupported(`F3DEX2 command $${opcode.toString(16)} is not implemented.`);
+      }
+    }
+  }
+
+  /** G_MODIFYVTX replaces one field of a loaded vertex: its color, its
+   * (already scaled) texture coordinates, or its screen position in quarter
+   * pixels and 16.16 depth. Screen values are stored back as the clip-space
+   * coordinates that project to them, so clipping and setup are unchanged. */
+  private modifyVertex(where: number, index: number, w1: number): void {
+    if (!Number.isInteger(index) || index >= this.slots) {
+      this.unsupported('G_MODIFYVTX names an invalid vertex.');
+    }
+    const o = index * attributes,
+      v = this.vertices,
+      high = (w1 >> 16) as number,
+      low = (w1 << 16) >> 16,
+      w = Math.max(v[o + W]!, 1e-6),
+      scale = this.viewportScale,
+      translate = this.viewportTranslate;
+    switch (where) {
+      case 0x10: // G_MWO_POINT_RGBA
+        v[o + R] = w1 >>> 24;
+        v[o + G] = (w1 >>> 16) & 255;
+        v[o + B] = (w1 >>> 8) & 255;
+        v[o + A] = w1 & 255;
+        return;
+      case 0x14: // G_MWO_POINT_ST
+        v[o + S] = high;
+        v[o + T] = low;
+        return;
+      case 0x18: // G_MWO_POINT_XYSCREEN
+        if (scale[0] === 0 || scale[1] === 0) {
+          this.unsupported('G_MODIFYVTX screen position with an empty viewport.');
+        }
+        // A quarter of a quarter pixel inward, so truncation lands on the value.
+        v[o + X] = ((high + 1 / 16 - translate[0]!) * w) / scale[0]!;
+        v[o + Y] = ((translate[1]! - low - 1 / 16) * w) / scale[1]!;
+        return;
+      case 0x1c: // G_MWO_POINT_ZSCREEN
+        if (scale[2] === 0) {
+          this.unsupported('G_MODIFYVTX screen depth with an empty viewport.');
+        }
+        v[o + Z] = ((w1 / 65536 - translate[2]!) * w) / scale[2]!;
+        return;
+      default:
+        this.unsupported(`G_MODIFYVTX field $${where.toString(16)} is not implemented.`);
+    }
+  }
+
+  /** G_BRANCH_Z compares the vertex's screen depth, in the 16.16 units of
+   * G_DEPTOZ, with the command's value. */
+  private nearerThan(index: number, value: number): boolean {
+    if (!Number.isInteger(index) || index >= this.slots) {
+      this.unsupported('G_BRANCH_Z names an invalid vertex.');
+    }
+    const o = index * attributes,
+      w = Math.max(this.vertices[o + W]!, 1e-6),
+      z = this.viewportTranslate[2]! + (this.viewportScale[2]! * this.vertices[o + Z]!) / w;
+    return z * 65536 < value;
+  }
+
+  private moveWordF3dex2(index: number, offset: number, w1: number): void {
+    switch (index) {
+      case 0x02: // G_MW_NUMLIGHT: n × 24
+        this.lightCount = Math.max(0, Math.min(7, Math.floor(w1 / 24)));
+        this.lightsDirty = true;
+        return;
+      case 0x04: // G_MW_CLIP
+        if (offset === 0x04) {
+          this.clipRatio = Math.abs((w1 << 16) >> 16) || 1;
+        }
+        return;
+      case 0x06: // G_MW_SEGMENT
+        this.segments[(offset >>> 2) & 15] = w1 & 0xffffff;
+        return;
+      case 0x08: // G_MW_FOG
+        this.fogMultiplier = w1 >> 16;
+        this.fogOffset = (w1 << 16) >> 16;
+        return;
+      case 0x0a: {
+        // G_MW_LIGHTCOL: lights sit 24 bytes apart.
+        const light = Math.floor(offset / 24);
+        if (offset % 24 === 0 && light < 8) {
+          this.lightColor[light * 3] = w1 >>> 24;
+          this.lightColor[light * 3 + 1] = (w1 >>> 16) & 255;
+          this.lightColor[light * 3 + 2] = (w1 >>> 8) & 255;
+        }
+        return;
+      }
+      case 0x0e: // G_MW_PERSPNORM: W is normalized per triangle here.
+        return;
+      default:
+        this.unsupported(`F3DEX2 G_MOVEWORD index $${index.toString(16)} is not implemented.`);
+    }
+  }
+
+  /** G_MOVEMEM: index, offset / 8 and (length - 1) / 8 in w0. Lights: look-at
+   * X at 0, look-at Y at 24, then light n at (n + 2) × 24. */
+  private moveMemoryF3dex2(w0: number, w1: number): void {
+    const index = w0 & 0xff,
+      offset = ((w0 >>> 8) & 0xff) * 8,
+      length = ((w0 >>> 19) & 0x1f) * 8 + 8,
+      address = this.address(w1),
+      view = this.view;
+    this.checkRange(address, length);
+    if (index === 0x08) {
+      for (let i = 0; i < 3; i++) {
+        this.viewportScale[i] = view.getInt16(address + i * 2, false);
+        this.viewportTranslate[i] = view.getInt16(address + 8 + i * 2, false);
+      }
+      return;
+    }
+    if (index === 0x0a && length <= 16 && offset % 24 === 0) {
+      const slot = offset / 24;
+      if (slot < 2) {
+        for (let i = 0; i < 3; i++) {
+          this.lookAt[slot * 3 + i] = view.getInt8(address + 8 + i);
+        }
+      } else if (slot - 2 < 8) {
+        const light = slot - 2;
+        for (let i = 0; i < 3; i++) {
+          this.lightColor[light * 3 + i] = view.getUint8(address + i);
+          this.lightDirection[light * 3 + i] = view.getInt8(address + 8 + i);
+        }
+      }
+      this.lightsDirty = true;
+      return;
+    }
+    this.unsupported(
+      `F3DEX2 G_MOVEMEM index $${index.toString(16)} offset ${offset} length ${length} is not implemented.`,
+    );
+  }
+
   /** Records the RDRAM range a texture load will read from the current
    * texture image, so a parallel RDP can receive a snapshot taken now. The
    * image state persists across tasks, as it does in the RDP. */
@@ -435,9 +833,9 @@ export class Fast3dTasks {
     }
   }
 
-  private matrix(w0: number, w1: number): void {
-    const parameters = (w0 >>> 16) & 0xff,
-      address = this.address(w1);
+  /** Fast3D parameter bits: projection 1, load 2, push 4. */
+  private matrix(parameters: number, w1: number): void {
+    const address = this.address(w1);
     this.checkRange(address, 64);
     const loaded = this.loaded;
     for (let i = 0; i < 16; i++) {
@@ -455,7 +853,7 @@ export class Fast3dTasks {
       }
     } else {
       if (parameters & 4) {
-        if (this.stackDepth >= matrixDepth) {
+        if (this.stackDepth >= this.matrixDepth) {
           this.unsupported('The modelview matrix stack overflowed.');
         }
         this.stack.set(this.modelview, this.stackDepth * 16);
@@ -512,7 +910,10 @@ export class Fast3dTasks {
         this.lightCount = Math.max(0, Math.min(7, ((w1 & 0x7fffffff) >>> 5) - 1));
         this.lightsDirty = true;
         return;
-      case 0x04: // G_MW_CLIP: guard-band ratios. Only near clipping is visible.
+      case 0x04: // G_MW_CLIP: guard-band ratio for the X and Y planes.
+        if (offset === 0x04) {
+          this.clipRatio = Math.abs((w1 << 16) >> 16) || 1;
+        }
         return;
       case 0x06: // G_MW_SEGMENT
         this.segments[(offset >>> 2) & 15] = w1 & 0xffffff;
@@ -539,10 +940,12 @@ export class Fast3dTasks {
   }
 
   private otherMode(opcode: number, w0: number, w1: number): void {
-    const shift = (w0 >>> 8) & 0xff,
-      length = w0 & 0xff,
-      mask = length >= 32 ? 0xffffffff : ((2 ** length - 1) * 2 ** shift) >>> 0;
-    if (opcode === 0xba) {
+    this.setOtherMode(opcode === 0xba, (w0 >>> 8) & 0xff, w0 & 0xff, w1);
+  }
+
+  private setOtherMode(high: boolean, shift: number, length: number, w1: number): void {
+    const mask = length >= 32 ? 0xffffffff : ((2 ** length - 1) * 2 ** shift) >>> 0;
+    if (high) {
       this.otherHigh = ((this.otherHigh & ~mask) | (w1 & mask)) & 0xffffff;
     } else {
       this.otherLow = ((this.otherLow & ~mask) | (w1 & mask)) >>> 0;
@@ -589,13 +992,12 @@ export class Fast3dTasks {
     this.lightsDirty = false;
   }
 
-  private loadVertices(w0: number, w1: number): void {
-    const count = ((w0 >>> 20) & 15) + 1,
-      first = (w0 >>> 16) & 15,
-      address = this.address(w1),
+  private loadVertices(count: number, first: number, w1: number): void {
+    this.work.vertices += count;
+    const address = this.address(w1),
       view = this.view;
-    if (first + count > 16) {
-      this.unsupported('A vertex load exceeds the 16-entry buffer.');
+    if (first < 0 || first + count > this.slots) {
+      this.unsupported(`A vertex load exceeds the ${this.slots}-entry buffer.`);
     }
     this.checkRange(address, count * 16);
     this.updateCombined();
@@ -679,16 +1081,20 @@ export class Fast3dTasks {
       out[o + S] = s * this.textureScaleS;
       out[o + T] = t * this.textureScaleT;
       if (fog) {
-        const ndc = cw > 0 ? cz / cw : cz >= 0 ? 1 : -1;
-        out[o + A] = Math.max(0, Math.min(255, ndc * this.fogMultiplier + this.fogOffset));
+        out[o + A] = this.fogAlpha(cz, cw);
       }
     }
+  }
+
+  private fogAlpha(cz: number, cw: number): number {
+    const ndc = cw > 0 ? cz / cw : cz >= 0 ? 1 : -1;
+    return Math.max(0, Math.min(255, ndc * this.fogMultiplier + this.fogOffset));
   }
 
   /** G_CULLDL ends the list when every listed vertex lies outside the same
    * side of the view volume. */
   private culled(first: number, last: number): boolean {
-    if (!Number.isInteger(first) || !Number.isInteger(last) || first > last || last > 15) {
+    if (!Number.isInteger(first) || !Number.isInteger(last) || first > last || last >= this.slots) {
       this.unsupported('G_CULLDL names an invalid vertex range.');
     }
     let outside = 0x3f;
@@ -712,20 +1118,20 @@ export class Fast3dTasks {
     return outside !== 0;
   }
 
-  private triangle(w1: number): void {
-    const a = ((w1 >>> 16) & 0xff) / 10,
-      b = ((w1 >>> 8) & 0xff) / 10,
-      c = (w1 & 0xff) / 10,
-      flat = w1 >>> 24;
+  /** One triangle by vertex-buffer index; `flat` names the vertex whose
+   * color flat shading uses. */
+  private triangle(a: number, b: number, c: number, flat: number): void {
+    this.work.requested++;
+    const slots = this.slots;
     if (
       !Number.isInteger(a) ||
       !Number.isInteger(b) ||
       !Number.isInteger(c) ||
-      a > 15 ||
-      b > 15 ||
-      c > 15
+      a >= slots ||
+      b >= slots ||
+      c >= slots
     ) {
-      this.unsupported('G_TRI1 names an invalid vertex.');
+      this.unsupported('A triangle names an invalid vertex.');
     }
     const geometry = this.geometry;
     if (
@@ -751,7 +1157,7 @@ export class Fast3dTasks {
         }
       }
     }
-    const count = this.clipNear(3);
+    const count = this.clip(3);
     if (count < 3) {
       return;
     }
@@ -761,46 +1167,86 @@ export class Fast3dTasks {
     }
   }
 
-  /** Sutherland-Hodgman clipping against z >= -w. Attributes interpolate
-   * linearly in clip space, so screen-space interpolation stays perspective
-   * correct. Only the near plane changes which pixels are drawn; other planes
-   * would only split triangles that the RDP scissor already bounds. */
-  private clipNear(count: number): number {
-    const input = this.polygon,
+  /** Fast3D's clipper: the polygon is clipped against six planes in the
+   * microcode's order (near, far, +Y, +X, -Y, -X; X and Y scaled by the
+   * guard-band ratio), then drawn as a fan from its first vertex. Every
+   * plane changes the result: the RDP interpolates shade and depth linearly
+   * in screen space within each triangle, so a different split of the same
+   * polygon gives different colors inside it. Attributes interpolate
+   * linearly in clip space. */
+  private clip(count: number): number {
+    const r = this.clipRatio,
+      planes: ((v: Float64Array, o: number) => number)[] = [
+        (v, o) => v[o + Z]! + v[o + W]!,
+        (v, o) => v[o + W]! - v[o + Z]!,
+        (v, o) => r * v[o + W]! - v[o + Y]!,
+        (v, o) => r * v[o + W]! - v[o + X]!,
+        (v, o) => v[o + Y]! + r * v[o + W]!,
+        (v, o) => v[o + X]! + r * v[o + W]!,
+      ];
+    let input = this.polygon,
       output = this.clipped;
-    let inside = 0;
-    for (let i = 0; i < count; i++) {
-      if (input[i * attributes + Z]! + input[i * attributes + W]! >= 0) {
-        inside++;
+    for (const distance of planes) {
+      let inside = 0;
+      for (let i = 0; i < count; i++) {
+        if (distance(input, i * attributes) > 0) {
+          inside++;
+        }
       }
+      if (inside === count) {
+        continue;
+      }
+      if (inside === 0) {
+        return 0;
+      }
+      count = this.clipPlane(input, output, count, distance);
+      [input, output] = [output, input];
     }
-    if (inside === count) {
-      this.clippedSource = input;
-      return count;
-    }
-    if (inside === 0) {
-      return 0;
+    this.clippedSource = input;
+    return count;
+  }
+
+  /** One clipping pass, ordered as Fast3D orders it: the entering
+   * intersection (edge from an outside vertex to an inside one) first, then
+   * the inside vertices in order, then the exiting intersection. The fan
+   * that draws the result starts at the first vertex, so this order decides
+   * how the polygon is split. Returns the output vertex count. */
+  private clipPlane(
+    input: Float64Array,
+    output: Float64Array,
+    count: number,
+    distance: (v: Float64Array, o: number) => number,
+  ): number {
+    const inside = (index: number) => distance(input, (index % count) * attributes) > 0;
+    let enter = 0;
+    while (inside(enter + count - 1) || !inside(enter)) {
+      enter++;
     }
     let produced = 0;
-    for (let i = 0; i < count; i++) {
-      const current = i * attributes,
-        next = ((i + 1) % count) * attributes,
-        dc = input[current + Z]! + input[current + W]!,
-        dn = input[next + Z]! + input[next + W]!;
-      if (dc >= 0) {
-        output.set(input.subarray(current, current + attributes), produced * attributes);
-        produced++;
+    const intersect = (from: number, to: number) => {
+      const a = (from % count) * attributes,
+        b = (to % count) * attributes,
+        da = distance(input, a),
+        db = distance(input, b),
+        t = da / (da - db),
+        o = produced++ * attributes;
+      for (let k = 0; k < attributes; k++) {
+        output[o + k] = input[a + k]! + (input[b + k]! - input[a + k]!) * t;
       }
-      if (dc >= 0 !== dn >= 0) {
-        const t = dc / (dc - dn),
-          o = produced * attributes;
-        for (let k = 0; k < attributes; k++) {
-          output[o + k] = input[current + k]! + (input[next + k]! - input[current + k]!) * t;
-        }
-        produced++;
+      // Fast3D finishes a new vertex with its ordinary vertex code, which
+      // computes fog from the vertex's own depth rather than interpolating.
+      if (this.geometry & geometryFog && this.geometry & geometrySmooth) {
+        output[o + A] = this.fogAlpha(output[o + Z]!, output[o + W]!);
       }
+    };
+    intersect(enter + count - 1, enter);
+    let index = enter;
+    while (inside(index)) {
+      const o = (index % count) * attributes;
+      output.set(input.subarray(o, o + attributes), produced++ * attributes);
+      index++;
     }
-    this.clippedSource = output;
+    intersect(index - 1, index);
     return produced;
   }
 
@@ -937,6 +1383,7 @@ export class Fast3dTasks {
     }
     this.operations.push(triangle);
     this.stats.triangles++;
+    this.work.drawn++;
   }
 }
 

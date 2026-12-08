@@ -260,7 +260,7 @@ export class Vr4300Machine {
     if (this.delaySlot || this.nextPc !== (this.pc + 4) >>> 0) {
       return false;
     }
-    const status = this.control.read(12);
+    const status = this.control.registers[12]!;
     return (status & 6) !== 0 || (status & 0x18) === 0;
   }
   /** Play tier: the next block operation is a delay slot, so a fault records
@@ -315,8 +315,8 @@ export class Vr4300Machine {
   checkInterrupts(external: boolean): boolean {
     const registers = this.control.registers;
     registers[13] = external ? registers[13]! | 0x400 : registers[13]! & ~0x400;
-    const status = this.control.read(12),
-      cause = this.control.read(13);
+    const status = registers[12]!,
+      cause = registers[13]!;
     if ((status & 7) !== 1 || (status & cause & 0xff00) === 0) {
       return false;
     }

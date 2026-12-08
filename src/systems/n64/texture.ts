@@ -46,6 +46,16 @@ function tileCoordinate(
 }
 
 const rgba = (r: number, g: number, b: number, a: number) => (r << 24) | (g << 16) | (b << 8) | a;
+const decodeRgba16 = (half: number) => {
+  const r = half >>> 11,
+    g = (half >>> 6) & 31,
+    b = (half >>> 1) & 31;
+  return rgba((r << 3) | (r >>> 2), (g << 3) | (g >>> 2), (b << 3) | (b >>> 2), (half & 1) * 255);
+};
+const decodeIa16 = (half: number) => {
+  const i = half >>> 8;
+  return rgba(i, i, i, half & 255);
+};
 const unpack = (color: number): [number, number, number, number] => [
   color >>> 24,
   (color >>> 16) & 255,
@@ -75,6 +85,10 @@ export class N64Texture {
     th: 0,
   }));
   image = { format: 0, size: 0, width: 1, address: 0 };
+  /** Other-mode TLUT bits (47:46 of the 64-bit word): 0 off, 2 RGBA16
+   * entries, 3 IA16 entries. With a TLUT on, 4- and 8-bit texels are
+   * indices into the palette held in the upper half of TMEM. */
+  tlut = 0;
   readonly loads: { tile: number; source: number; bytes: number; dxt: number }[] = [];
 
   constructor(private readonly unsupported: (kind: string, message: string) => never) {}
@@ -125,39 +139,56 @@ export class N64Texture {
       tl = high & 4095,
       sh = (low >>> 12) & 4095,
       dxt = low & 4095;
-    if (
-      this.image.size < 1 ||
-      this.image.size > 2 ||
-      tile.size !== this.image.size ||
-      this.image.format === 1
-    ) {
+    if (this.image.size < 1 || this.image.format === 1) {
       this.unsupported(
         'rdp-texture-load',
-        'LoadBlock currently supports matching 8/16-bit image/load-tile sizes without YUV banking.',
+        'LoadBlock supports 8/16/32-bit source images without YUV banking.',
       );
     }
     if (sh < sl) {
       this.unsupported('rdp-texture-load', 'LoadBlock has a reversed texel range.');
     }
-    if (sl !== 0 || tl !== 0 || this.image.address % 8 !== 0) {
+    if (this.image.address % 8 !== 0) {
       this.unsupported(
         'rdp-texture-load',
-        'LoadBlock currently requires a zero S/T origin and an eight-byte-aligned source image.',
+        'LoadBlock requires an eight-byte-aligned source image.',
       );
     }
-    const texelBytes = this.image.size === 1 ? 1 : 2;
+    // The source image's texel size governs the copy; the load tile's own
+    // size field is not used. 32-bit texels move as 16-bit pairs, four per
+    // TMEM word in each half.
+    const texelBytes = 2 ** (this.image.size - 1);
     const source = this.image.address + (tl * this.image.width + sl) * texelBytes;
     const count = Math.ceil(((sh - sl + 1) * texelBytes) / 8) * 8;
     if (source + count > ram.byteLength) {
       this.unsupported('rdp-texture-range', 'Texture load exceeds installed RDRAM.');
     }
-    for (let word = 0; word < count / 8; word++) {
-      const row = Math.floor((word * dxt) / 2048);
-      const target = tile.tmem * 8 + word * 8 + row * tile.line * 8;
-      for (let byte = 0; byte < 8; byte++) {
-        this.bytes[((target + byte) ^ ((row & 1) * 4)) & 4095] = ram.getUint8(
-          source + word * 8 + byte,
-        );
+    if (texelBytes === 4) {
+      for (let word = 0; word < count / 16; word++) {
+        const row = Math.floor((word * dxt) / 2048),
+          swap = (row & 1) * 4,
+          target = tile.tmem * 8 + word * 8 + row * tile.line * 8;
+        for (let texel = 0; texel < 4; texel++) {
+          const from = source + word * 16 + texel * 4;
+          if (from + 4 > source + count) {
+            break;
+          }
+          for (let byte = 0; byte < 2; byte++) {
+            const at = ((target + texel * 2 + byte) ^ swap) & 2047;
+            this.bytes[at] = ram.getUint8(from + byte);
+            this.bytes[2048 + at] = ram.getUint8(from + 2 + byte);
+          }
+        }
+      }
+    } else {
+      for (let word = 0; word < count / 8; word++) {
+        const row = Math.floor((word * dxt) / 2048);
+        const target = tile.tmem * 8 + word * 8 + row * tile.line * 8;
+        for (let byte = 0; byte < 8; byte++) {
+          this.bytes[((target + byte) ^ ((row & 1) * 4)) & 4095] = ram.getUint8(
+            source + word * 8 + byte,
+          );
+        }
       }
     }
     tile.sl = sl;
@@ -165,6 +196,103 @@ export class N64Texture {
     tile.sh = sh;
     tile.th = dxt;
     this.loads.push({ tile: index, source, bytes: count, dxt });
+  }
+
+  /** LoadTLUT copies 16-bit palette entries from the image to the tile's
+   * TMEM address, writing each entry to all four banks of one 64-bit word. */
+  loadTlut(high: number, low: number, ram: DataView): void {
+    const index = (low >>> 24) & 7,
+      tile = this.tiles[index]!;
+    const sl = ((high >>> 12) & 4095) >> 2,
+      tl = (high & 4095) >> 2,
+      sh = ((low >>> 12) & 4095) >> 2;
+    if (this.image.size !== 2) {
+      this.unsupported('rdp-texture-load', 'LoadTLUT requires a 16-bit source image.');
+    }
+    if (sh < sl) {
+      this.unsupported('rdp-texture-load', 'LoadTLUT has a reversed entry range.');
+    }
+    const source = this.image.address + (tl * this.image.width + sl) * 2,
+      count = sh - sl + 1;
+    if (source + count * 2 > ram.byteLength) {
+      this.unsupported('rdp-texture-range', 'Texture load exceeds installed RDRAM.');
+    }
+    for (let entry = 0; entry < count; entry++) {
+      const value = ram.getUint16(source + entry * 2, false),
+        target = tile.tmem * 8 + entry * 8;
+      for (let bank = 0; bank < 4; bank++) {
+        this.bytes[(target + bank * 2) & 4095] = value >>> 8;
+        this.bytes[(target + bank * 2 + 1) & 4095] = value & 255;
+      }
+    }
+    this.loads.push({ tile: index, source, bytes: count * 2, dxt: 0 });
+  }
+
+  /** LoadTile copies a rectangle of 8/16/32-bit texels to TMEM rows of the
+   * tile's line stride; odd rows swap their 32-bit halves. 32-bit texels are
+   * split, red/green in the low half and blue/alpha 2 KiB above. */
+  loadTile(high: number, low: number, ram: DataView): void {
+    const index = (low >>> 24) & 7,
+      tile = this.tiles[index]!;
+    const sl = (high >>> 12) & 4095,
+      tl = high & 4095,
+      sh = (low >>> 12) & 4095,
+      th = low & 4095;
+    if (this.image.size < 1 || this.image.format === 1 || tile.size !== this.image.size) {
+      this.unsupported(
+        'rdp-texture-load',
+        'LoadTile supports matching 8/16/32-bit image/load-tile sizes without YUV.',
+      );
+    }
+    const texelBytes = 2 ** (this.image.size - 1),
+      left = sl >> 2,
+      top = tl >> 2,
+      right = sh >> 2,
+      bottom = th >> 2;
+    if (right < left || bottom < top) {
+      this.unsupported('rdp-texture-load', 'LoadTile has a reversed texel range.');
+    }
+    const last = this.image.address + (bottom * this.image.width + right + 1) * texelBytes;
+    if (last > ram.byteLength) {
+      this.unsupported('rdp-texture-range', 'Texture load exceeds installed RDRAM.');
+    }
+    for (let y = top; y <= bottom; y++) {
+      const row = y - top,
+        swap = (row & 1) * 4,
+        rowSource = this.image.address + y * this.image.width * texelBytes;
+      for (let x = left; x <= right; x++) {
+        const source = rowSource + x * texelBytes;
+        if (texelBytes === 4) {
+          const base = (tile.tmem * 8 + row * tile.line * 8 + (x - left) * 2) ^ swap;
+          this.bytes[base & 2047] = ram.getUint8(source);
+          this.bytes[(base + 1) & 2047] = ram.getUint8(source + 1);
+          this.bytes[2048 + (base & 2047)] = ram.getUint8(source + 2);
+          this.bytes[2048 + ((base + 1) & 2047)] = ram.getUint8(source + 3);
+        } else {
+          const base = tile.tmem * 8 + row * tile.line * 8 + (x - left) * texelBytes;
+          for (let byte = 0; byte < texelBytes; byte++) {
+            this.bytes[((base + byte) ^ swap) & 4095] = ram.getUint8(source + byte);
+          }
+        }
+      }
+    }
+    tile.sl = sl;
+    tile.tl = tl;
+    tile.sh = sh;
+    tile.th = th;
+    this.loads.push({
+      tile: index,
+      source: this.image.address + (top * this.image.width + left) * texelBytes,
+      bytes: (bottom - top + 1) * (right - left + 1) * texelBytes,
+      dxt: 0,
+    });
+  }
+
+  /** A palette entry from the upper half of TMEM, decoded by TLUT type. */
+  private paletteColor(entry: number): number {
+    const address = 2048 + (entry & 255) * 8,
+      half = (this.bytes[address]! << 8) | this.bytes[address + 1]!;
+    return this.tlut === 3 ? decodeIa16(half) : decodeRgba16(half);
   }
 
   private coordinate(
@@ -263,6 +391,13 @@ export class N64Texture {
     const bits = 4 * 2 ** tile.size;
     const address = ((tile.tmem + y * tile.line) * 8 + Math.floor((x * bits) / 8)) ^ ((y & 1) * 4);
     const byte = this.bytes[address & 4095]!;
+    if (this.tlut & 2 && tile.size <= 1) {
+      const nibble = x & 1 ? byte & 15 : byte >>> 4;
+      return this.paletteColor(tile.size ? byte : (tile.palette << 4) | nibble);
+    }
+    if (tile.size === 3) {
+      return this.texel32(tile, x, y);
+    }
     const half = (byte << 8) | this.bytes[(address + 1) & 4095]!;
     if (tile.format === 0 && tile.size === 2) {
       const expand = (v: number) => (v << 3) | (v >>> 2);
@@ -290,9 +425,32 @@ export class N64Texture {
       const i = tile.size ? byte : nibble * 17;
       return rgba(i, i, i, i);
     }
+    if (tile.format === 2 && tile.size <= 1) {
+      // Colour index without TLUT: the index itself, CI4 under the tile's
+      // palette nibble, is every component.
+      const i = tile.size ? byte : (tile.palette << 4) | nibble;
+      return rgba(i, i, i, i);
+    }
     return this.unsupported(
       'rdp-texture-format',
       `Texture format ${tile.format}, size ${tile.size} is not implemented.`,
+    );
+  }
+
+  /** RGBA32 texels: red/green in the low half of TMEM, blue/alpha 2 KiB up. */
+  private texel32(tile: N64Tile, x: number, y: number): number {
+    if (tile.format !== 0) {
+      this.unsupported(
+        'rdp-texture-format',
+        `Texture format ${tile.format}, size 3 is not implemented.`,
+      );
+    }
+    const address = ((tile.tmem + y * tile.line) * 8 + x * 2) ^ ((y & 1) * 4);
+    return rgba(
+      this.bytes[address & 2047]!,
+      this.bytes[(address + 1) & 2047]!,
+      this.bytes[2048 + (address & 2047)]!,
+      this.bytes[2048 + ((address + 1) & 2047)]!,
     );
   }
 
@@ -308,10 +466,21 @@ export class N64Texture {
       limitT = Math.max(0, (tile.th - tile.tl) >> 2),
       scaleS = 2 ** (tile.shiftS <= 10 ? -tile.shiftS : 16 - tile.shiftS),
       scaleT = 2 ** (tile.shiftT <= 10 ? -tile.shiftT : 16 - tile.shiftT);
-    const address = (x: number, y: number) =>
-      ((tile.tmem + y * tile.line) * 8 + Math.floor((x * bits) / 8)) ^ ((y & 1) * 4);
+    const tmem = tile.tmem,
+      line = tile.line,
+      address = (x: number, y: number) =>
+        ((tmem + y * line) * 8 + Math.floor((x * bits) / 8)) ^ ((y & 1) * 4);
     let fetch: (x: number, y: number) => number;
-    if (tile.format === 0 && tile.size === 2) {
+    if (this.tlut & 2 && tile.size <= 1) {
+      const palette = tile.palette << 4,
+        wide = tile.size === 1;
+      fetch = (x, y) => {
+        const byte = bytes[address(x, y) & 4095]!;
+        return this.paletteColor(wide ? byte : palette | (x & 1 ? byte & 15 : byte >>> 4));
+      };
+    } else if (tile.size === 3) {
+      fetch = (x, y) => this.texel32(tile, x, y);
+    } else if (tile.format === 0 && tile.size === 2) {
       fetch = (x, y) => {
         const a = address(x, y),
           half = (bytes[a & 4095]! << 8) | bytes[(a + 1) & 4095]!,
@@ -351,6 +520,13 @@ export class N64Texture {
           i = tile.size ? byte : (x & 1 ? byte & 15 : byte >>> 4) * 17;
         return rgba(i, i, i, i);
       };
+    } else if (tile.format === 2 && tile.size <= 1) {
+      const palette = (tile.palette << 4) & 255;
+      fetch = (x, y) => {
+        const byte = bytes[address(x, y) & 4095]!,
+          i = tile.size ? byte : palette | (x & 1 ? byte & 15 : byte >>> 4);
+        return rgba(i, i, i, i);
+      };
     } else {
       fetch = () =>
         this.unsupported(
@@ -358,39 +534,41 @@ export class N64Texture {
           `Texture format ${tile.format}, size ${tile.size} is not implemented.`,
         );
     }
+    const sl = tile.sl * 8,
+      tl = tile.tl * 8,
+      floorS = tile.shiftS <= 10,
+      floorT = tile.shiftT <= 10,
+      maskS = tile.maskS,
+      maskT = tile.maskT,
+      mirrorS = tile.mirrorS,
+      mirrorT = tile.mirrorT,
+      clampS = tile.clampS,
+      clampT = tile.clampT;
     if (!filtered) {
       return (s, t) => {
-        const ss = tile.shiftS <= 10 ? Math.floor(s * scaleS) : s * scaleS,
-          tt = tile.shiftT <= 10 ? Math.floor(t * scaleT) : t * scaleT;
+        const ss = floorS ? Math.floor(s * scaleS) : s * scaleS,
+          tt = floorT ? Math.floor(t * scaleT) : t * scaleT;
         return fetch(
-          tileCoordinate(
-            Math.floor((ss - tile.sl * 8) / 32),
-            limitS,
-            tile.maskS,
-            tile.mirrorS,
-            tile.clampS,
-          ),
-          tileCoordinate(
-            Math.floor((tt - tile.tl * 8) / 32),
-            limitT,
-            tile.maskT,
-            tile.mirrorT,
-            tile.clampT,
-          ),
+          tileCoordinate(Math.floor((ss - sl) / 32), limitS, maskS, mirrorS, clampS),
+          tileCoordinate(Math.floor((tt - tl) / 32), limitT, maskT, mirrorT, clampT),
         );
       };
     }
-    return (s, t) => {
-      const ss = (tile.shiftS <= 10 ? Math.floor(s * scaleS) : s * scaleS) - tile.sl * 8,
-        tt = (tile.shiftT <= 10 ? Math.floor(t * scaleT) : t * scaleT) - tile.tl * 8,
-        fx = ((ss % 32) + 32) % 32,
-        fy = ((tt % 32) + 32) % 32,
+    // Coordinates are integers here: callers floor S and T, and a shift above
+    // ten scales by a whole power of two. The three-tap weights sum to at most
+    // 32, so each channel is a convex combination of bytes and the integer
+    // form floor((32a + (b-a)wb + (c-a)wc + 16) / 32) never leaves 0..255.
+    const generic = (s: number, t: number): number => {
+      const ss = (floorS ? Math.floor(s * scaleS) : s * scaleS) - sl,
+        tt = (floorT ? Math.floor(t * scaleT) : t * scaleT) - tl,
         x = Math.floor(ss / 32),
         y = Math.floor(tt / 32),
-        x0 = tileCoordinate(x, limitS, tile.maskS, tile.mirrorS, tile.clampS),
-        x1 = tileCoordinate(x + 1, limitS, tile.maskS, tile.mirrorS, tile.clampS),
-        y0 = tileCoordinate(y, limitT, tile.maskT, tile.mirrorT, tile.clampT),
-        y1 = tileCoordinate(y + 1, limitT, tile.maskT, tile.mirrorT, tile.clampT),
+        fx = ss - x * 32,
+        fy = tt - y * 32,
+        x0 = tileCoordinate(x, limitS, maskS, mirrorS, clampS),
+        x1 = tileCoordinate(x + 1, limitS, maskS, mirrorS, clampS),
+        y0 = tileCoordinate(y, limitT, maskT, mirrorT, clampT),
+        y1 = tileCoordinate(y + 1, limitT, maskT, mirrorT, clampT),
         lower = fx + fy < 32,
         a = fetch(lower ? x0 : x1, lower ? y0 : y1),
         b = fetch(x1, y0),
@@ -400,18 +578,117 @@ export class N64Texture {
       let packed = 0;
       for (let shift = 24; shift >= 0; shift -= 8) {
         const base = (a >>> shift) & 255;
-        const value = Math.max(
-          0,
-          Math.min(
-            255,
-            Math.floor(
-              base +
-                ((((b >>> shift) & 255) - base) * wb + (((c >>> shift) & 255) - base) * wc + 16) /
-                  32,
-            ),
-          ),
-        );
-        packed |= value << shift;
+        packed |=
+          ((base * 32 +
+            (((b >>> shift) & 255) - base) * wb +
+            (((c >>> shift) & 255) - base) * wc +
+            16) >>
+            5) <<
+          shift;
+      }
+      return packed;
+    };
+    if (tile.format === 0 && tile.size === 2 && !(this.tlut & 2)) {
+      return this.prepareFilteredRgba16(tile, scaleS, scaleT, limitS, limitT, generic);
+    }
+    return generic;
+  }
+
+  /** The common filtered case, RGBA16, as one function: the coordinate wrap
+   * and the three TMEM fetches are inlined. Same arithmetic as the generic
+   * sampler; nonfinite coordinates take the generic path. */
+  private prepareFilteredRgba16(
+    tile: N64Tile,
+    scaleS: number,
+    scaleT: number,
+    limitS: number,
+    limitT: number,
+    generic: (s: number, t: number) => number,
+  ): (s: number, t: number) => number {
+    const bytes = this.bytes,
+      tmem = tile.tmem,
+      line = tile.line,
+      sl = tile.sl * 8,
+      tl = tile.tl * 8,
+      floorS = tile.shiftS <= 10,
+      floorT = tile.shiftT <= 10,
+      maskS = tile.maskS,
+      maskT = tile.maskT,
+      mirrorS = tile.mirrorS,
+      mirrorT = tile.mirrorT,
+      boundS = tile.clampS || maskS === 0,
+      boundT = tile.clampT || maskT === 0,
+      widthS = 1 << maskS,
+      widthT = 1 << maskT,
+      periodS = (mirrorS ? widthS * 2 : widthS) - 1,
+      periodT = (mirrorT ? widthT * 2 : widthT) - 1;
+    const wrapS = (value: number) => {
+      if (boundS) {
+        value = Math.max(0, Math.min(limitS, value));
+      }
+      if (maskS) {
+        value &= periodS;
+        if (mirrorS && value >= widthS) {
+          value = periodS - value;
+        }
+      }
+      return value;
+    };
+    const wrapT = (value: number) => {
+      if (boundT) {
+        value = Math.max(0, Math.min(limitT, value));
+      }
+      if (maskT) {
+        value &= periodT;
+        if (mirrorT && value >= widthT) {
+          value = periodT - value;
+        }
+      }
+      return value;
+    };
+    const texel = (x: number, y: number) => {
+      const a = ((tmem + y * line) * 8 + x * 2) ^ ((y & 1) * 4),
+        half = (bytes[a & 4095]! << 8) | bytes[(a + 1) & 4095]!,
+        r = half >>> 11,
+        g = (half >>> 6) & 31,
+        b = (half >>> 1) & 31;
+      return (
+        (((r << 3) | (r >>> 2)) << 24) |
+        (((g << 3) | (g >>> 2)) << 16) |
+        (((b << 3) | (b >>> 2)) << 8) |
+        ((half & 1) * 255)
+      );
+    };
+    return (s, t) => {
+      const ss = (floorS ? Math.floor(s * scaleS) : s * scaleS) - sl,
+        tt = (floorT ? Math.floor(t * scaleT) : t * scaleT) - tl;
+      if (!Number.isFinite(ss) || !Number.isFinite(tt)) {
+        return generic(s, t);
+      }
+      const x = Math.floor(ss / 32),
+        y = Math.floor(tt / 32),
+        fx = ss - x * 32,
+        fy = tt - y * 32,
+        x0 = wrapS(x),
+        x1 = wrapS(x + 1),
+        y0 = wrapT(y),
+        y1 = wrapT(y + 1),
+        lower = fx + fy < 32,
+        a = texel(lower ? x0 : x1, lower ? y0 : y1),
+        b = texel(x1, y0),
+        c = texel(x0, y1),
+        wb = lower ? fx : 32 - fy,
+        wc = lower ? fy : 32 - fx;
+      let packed = 0;
+      for (let shift = 24; shift >= 0; shift -= 8) {
+        const base = (a >>> shift) & 255;
+        packed |=
+          ((base * 32 +
+            (((b >>> shift) & 255) - base) * wb +
+            (((c >>> shift) & 255) - base) * wc +
+            16) >>
+            5) <<
+          shift;
       }
       return packed;
     };
@@ -422,6 +699,7 @@ export class N64Texture {
       bytes: [...this.bytes],
       tiles: this.tiles.map((tile) => ({ ...tile })),
       image: { ...this.image },
+      tlut: this.tlut,
       loads: this.loads.map((load) => ({ ...load })),
     };
   }
@@ -430,6 +708,7 @@ export class N64Texture {
     this.bytes.set(state.bytes);
     state.tiles.forEach((tile, index) => Object.assign(this.tiles[index]!, tile));
     this.image = { ...state.image };
+    this.tlut = state.tlut ?? 0;
     this.loads.length = 0;
     for (const load of state.loads) {
       this.loads.push({ ...load });

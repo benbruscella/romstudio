@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Fast3dTasks, fnv1a, type RdpSink } from './fast3d.js';
+import {
+  Fast3dTasks,
+  f3dex2Microcode,
+  fnv1a,
+  type GraphicsMicrocode,
+  type RdpSink,
+} from './fast3d.js';
 import { RdpStreamSink, replayRdpFrame, type RdpFrame } from './rdp-stream.js';
 import type { N64Display } from './display.js';
 import type { RdpPlane, RdpTriangle } from './rdp-triangle.js';
@@ -128,17 +134,18 @@ test('Fast3D culls back faces and clips triangles that cross the near plane', ()
   };
   assert.deepEqual([winding([0, 1, 2]), winding([0, 2, 1])].sort(), [0, 1]);
 
-  // Projection with w = z: z + w >= 0 keeps z >= 0, so one vertex behind the
-  // eye turns the triangle into a clipped quadrilateral (two triangles).
-  const perspective = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0];
+  // Projection with w = z and z' = z - 4: the near plane (z' = -w) is at
+  // z = 2, so one vertex behind it turns the triangle into a clipped
+  // quadrilateral (two triangles) inside the X and Y planes.
+  const perspective = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, -4, 0];
   const b = new Builder()
     .matrix(0x2000, perspective, 1 | 2)
     .matrix(0x2040, identity, 2)
     .viewport(0x2080)
     .vertices(0x3000, [
-      [-1, -1, 2, 0, 0, 0],
-      [1, -1, 2, 0, 0, 0],
-      [0, 1, -2, 0, 0, 0],
+      [-1, -1, 8, 0, 0, 0],
+      [1, -1, 8, 0, 0, 0],
+      [0, 3, -8, 0, 0, 0],
     ])
     .triangle(0, 1, 2)
     .command(0xb8000000, 0);
@@ -231,4 +238,154 @@ test('the RDP stream replays the same commands, triangles and texture snapshots'
 test('microcode identity uses FNV-1a over the exact bytes', () => {
   assert.equal(fnv1a(new Uint8Array(0), 0, 0), 0x811c9dc5);
   assert.equal(fnv1a(Uint8Array.from([0x61]), 0, 1), 0xe40c292c);
+});
+
+test('Fast3D clips against the X and Y planes and orders each pass from its entering edge', () => {
+  // Observed in SM64's Fast3D on the reference tier: a pass that cuts the
+  // polygon outputs the entering intersection, the inside vertices in order,
+  // then the exiting intersection; the fan starts at the first vertex.
+  const tasks = new Fast3dTasks(new Uint8Array(0x100), new RecordingSink()) as unknown as {
+    polygon: Float64Array;
+    clippedSource: Float64Array;
+    clip(count: number): number;
+  };
+  const vertex = (x: number, y: number) => [x, y, 0, 1, 0, 0, 0, 0, 0, 0];
+  [vertex(0, 0), vertex(0.5, 0), vertex(0, 2)].forEach((v, i) => tasks.polygon.set(v, i * 10));
+  const count = tasks.clip(3),
+    xy = Array.from({ length: count }, (_, i) =>
+      Array.from(tasks.clippedSource.subarray(i * 10, i * 10 + 2)),
+    );
+  // +Y cuts at y = w = 1: entering edge (0,2)→(0,0), exiting edge (0.5,0)→(0,2).
+  assert.deepEqual(xy, [
+    [0, 1],
+    [0, 0],
+    [0.5, 0],
+    [0.25, 1],
+  ]);
+});
+
+/** F3DEX2 encodings of the same scene: G_MTX $DA (push bit inverted),
+ * G_MOVEMEM $DC viewport, G_GEOMETRYMODE $D9, G_VTX $01, G_TRI1 $05. */
+function f3dex2Scene(): Builder {
+  const b = new Builder();
+  const matrix = (address: number, parameters: number) => {
+    identity.forEach((value, i) => {
+      b.view.setInt16(address + i * 2, value, false);
+      b.view.setUint16(address + 32 + i * 2, 0, false);
+    });
+    b.command(0xda380000 | (parameters ^ 1), address);
+  };
+  matrix(0x2000, 4 | 2); // Projection, load.
+  matrix(0x2040, 2); // Modelview, load.
+  [640, 480, 511, 0, 640, 480, 511, 0].forEach((value, i) =>
+    b.view.setInt16(0x2080 + i * 2, value, false),
+  );
+  b.command(0xdc080008, 0x2080);
+  b.command(0xd9000000, 0x200004); // G_SHADE | G_SHADING_SMOOTH.
+  [
+    [0, 0, 0, 255, 0, 0],
+    [1, 0, 0, 0, 255, 0],
+    [0, 1, 0, 0, 0, 255],
+  ].forEach(([x, y, z, r, g, bl], i) => {
+    const o = 0x3000 + i * 16;
+    b.view.setInt16(o, x!, false);
+    b.view.setInt16(o + 2, y!, false);
+    b.view.setInt16(o + 4, z!, false);
+    b.ram.set([r!, g!, bl!, 255], o + 12);
+  });
+  return b
+    .command(0x01003006, 0x3000) // Three vertices into slots 0-2.
+    .command(0x05000204, 0) // Triangle 0, 1, 2.
+    .command(0xdf000000, 0);
+}
+
+test('F3DEX2 decodes its own encodings into the same planes as Fast3D', () => {
+  const b = f3dex2Scene();
+  const sink = new RecordingSink();
+  const tasks = new Fast3dTasks(b.ram, sink, f3dex2Microcode);
+  assert.equal(tasks.runList(0x1000), true, tasks.stats.lastFallback);
+  assert.equal(sink.triangles.length, 1);
+  const t = sink.triangles[0]!;
+  assert.equal(t.opcode, 0x0c);
+  for (const [x, y, color] of [
+    [160, 120, [255, 0, 0]],
+    [320, 120, [0, 255, 0]],
+    [160, 0, [0, 0, 255]],
+  ] as const) {
+    for (let lane = 0; lane < 3; lane++) {
+      assert.ok(Math.abs(evaluate(t.shade!, t, lane, x, y) - color[lane]!) < 1e-6);
+    }
+  }
+  assert.deepEqual(tasks.work, { commands: 7, vertices: 3, requested: 1, drawn: 1 });
+});
+
+test('a started F3DEX2 task holds its output until complete() and reports its modelled time', () => {
+  const b = f3dex2Scene();
+  // A stand-in microcode image whose fingerprints match this RDRAM.
+  const microcode: GraphicsMicrocode = {
+    ...f3dex2Microcode,
+    text: fnv1a(b.ram, 0x8000, 0x1000),
+    data: fnv1a(b.ram, 0x9000, 0x800),
+  };
+  const dmem = new DataView(new ArrayBuffer(0x1000));
+  dmem.setUint32(0xfc0, 1, false);
+  dmem.setUint32(0xfd0, 0x8000, false);
+  dmem.setUint32(0xfd4, 0x1000, false);
+  dmem.setUint32(0xfd8, 0x9000, false);
+  dmem.setUint32(0xfdc, 0x800, false);
+  dmem.setUint32(0xff0, 0x1000, false);
+  const sink = new RecordingSink();
+  const task = new Fast3dTasks(b.ram, sink, microcode).start(dmem);
+  assert.ok(task);
+  const [base, command, vertex, drawn] = f3dex2Microcode.cost!;
+  assert.equal(task.ticks, Math.ceil((base + command * 7 + vertex * 3 + drawn) * 1.5));
+  assert.equal(sink.triangles.length, 0);
+  task.complete();
+  assert.equal(sink.triangles.length, 1);
+  assert.equal(sink.finished, 1);
+});
+
+test('F3DEX2 G_MODIFYVTX moves a vertex on screen and recolors it', () => {
+  const b = f3dex2Scene();
+  // Replace TRI1 and ENDDL (after the vertex load at $1020): move vertex 2
+  // to (40, 30) and color it white, then draw.
+  b.view.setUint32(0x1028, 0x02180004, false); // XYSCREEN, vertex 2.
+  b.view.setUint32(0x102c, ((40 * 4) << 16) | (30 * 4), false);
+  b.view.setUint32(0x1030, 0x02100004, false); // RGBA, vertex 2.
+  b.view.setUint32(0x1034, 0xffffffff, false);
+  b.command(0x05000204, 0).command(0xdf000000, 0);
+  const sink = new RecordingSink();
+  const tasks = new Fast3dTasks(b.ram, sink, f3dex2Microcode);
+  assert.equal(tasks.runList(0x1000), true, tasks.stats.lastFallback);
+  const t = sink.triangles[0]!;
+  assert.equal(t.yh, 30);
+  for (let lane = 0; lane < 3; lane++) {
+    assert.ok(Math.abs(evaluate(t.shade!, t, lane, 40, 30) - 255) < 1e-3);
+  }
+});
+
+test('streamed texture loads leave bytes inside a drawn image to the mirror', () => {
+  const ram = Uint8Array.from({ length: 0x200 }, (_, i) => i & 255);
+  const display = { submit() {}, submitTriangle() {} } as unknown as N64Display;
+  let frame: RdpFrame | undefined;
+  const sink = new RdpStreamSink(ram, display, (f) => (frame = f));
+  // A 4-pixel-wide RGBA16 image at $100 (8 bytes a row), scissored to 2 rows.
+  sink.command(0xff100003, 0x100, 0, 0);
+  sink.command(0xed000000, 0x00010008, 0, 0);
+  sink.load(0xf8, 0x20); // $F8-$117: only $F8-$FF and $110-$117 are sent.
+  sink.finish();
+  const mirror = new Uint8Array(0x200).fill(0xee);
+  replayRdpFrame(frame!, display, mirror);
+  assert.deepEqual(
+    [...mirror.subarray(0xf8, 0x100)],
+    [0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff],
+  );
+  assert.ok(
+    mirror.subarray(0x100, 0x110).every((byte) => byte === 0xee),
+    'drawn bytes untouched',
+  );
+  assert.deepEqual(
+    [...mirror.subarray(0x110, 0x118)],
+    [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17],
+  );
 });

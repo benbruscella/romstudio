@@ -21,6 +21,12 @@ export class N64Display {
   current = 0;
   status = 0x80; // Declared idle fixture, command buffer ready.
   private startPending = false;
+  /** Words of a packet the RDP had already fetched when START was reloaded.
+   * A producer may wrap its FIFO in the middle of a multiword packet (SM64's
+   * Fast3D flushes 8 bytes at a time, so a texture rectangle can end at the
+   * FIFO's last word); the RDP finishes that packet from the new START. */
+  private carried: number[] = [];
+  private carriedAddress = 0;
   private readonly ramView: DataView;
   readonly stateWords = new Uint32Array(128);
   readonly texture = new N64Texture((kind, message) => this.gap(kind, message));
@@ -38,6 +44,7 @@ export class N64Display {
   }[] = [];
   readonly commands: { address: number; high: number; low: number }[] = [];
   readonly fills: {
+    format: number;
     address: number;
     width: number;
     size: number;
@@ -49,10 +56,18 @@ export class N64Display {
   }[] = [];
   colorImage = { format: 0, size: 0, width: 1, address: 0 };
   scissor = { left: 0, top: 0, right: 0, bottom: 0 };
+  /** Play tier band workers: this display draws only rows in [top, bottom).
+   * Every RDP operation reads and writes only its own pixel, so bands drawn
+   * separately and joined by row equal one full drawing. */
+  private band = { top: 0, bottom: Infinity };
+  /** The guest scissor intersected with the band; all drawing uses this. */
+  private clip = { left: 0, top: 0, right: 0, bottom: 0 };
   modeHigh = 0;
   modeLow = 0;
   fillColor = 0;
   fullSyncs = 0;
+  /** Play-tier submissions held while the RDP is frozen. */
+  private held: (readonly number[] | RdpTriangle)[] = [];
 
   constructor(
     ram: Uint8Array,
@@ -93,8 +108,15 @@ export class N64Display {
       this.start = value & 0xfffff8;
       this.startPending = true;
     } else if (offset === 4) {
+      const previousEnd = this.end;
       this.end = value & 0xfffff8;
       if (this.startPending) {
+        if (this.current < previousEnd) {
+          this.carriedAddress = this.current;
+          for (let address = this.current; address < previousEnd; address += 4) {
+            this.carried.push(this.fifoWord(address));
+          }
+        }
         this.current = this.start;
         this.startPending = false;
       }
@@ -131,6 +153,9 @@ export class N64Display {
     if ((this.status & 2) !== 0) {
       return;
     }
+    if (this.held.length) {
+      this.drainHeld();
+    }
     if (this.current !== this.end && (this.status & 4) !== 0) {
       this.gap('rdp-flush', 'Flushing an active command range is not implemented.');
     }
@@ -138,51 +163,54 @@ export class N64Display {
       this.gap('rdp-range', 'The RDP command range runs backwards; reset START before wrapping.');
     }
     while (this.current < this.end) {
-      const word = (address: number) => {
-        if (this.status & 1) {
-          let value = 0;
-          for (let i = 0; i < 4; i++) {
-            value = (value << 8) | this.signalByte((address + i) & 0xfff);
-          }
-          return value >>> 0;
-        }
-        if (address + 4 > this.ramView.byteLength) {
-          this.gap('rdp-range', 'RDP command bytes exceed installed RDRAM.');
-        }
-
-        return this.ramView.getUint32(address, false);
-      };
-      const high = word(this.current),
-        low = word(this.current + 4);
+      // Packet word `index`: first any words carried across a START reload,
+      // then the FIFO from CURRENT.
+      const carried = this.carried.length,
+        word = (index: number) =>
+          index < carried
+            ? this.carried[index]!
+            : this.fifoWord(this.current + (index - carried) * 4);
+      const high = word(0),
+        low = word(1);
       const opcode = (high >>> 24) & 63,
-        bytes = rdpCommandBytes(opcode);
+        bytes = rdpCommandBytes(opcode),
+        fetched = bytes - carried * 4;
       // END can publish only part of a multiword packet. Keep CURRENT at
       // its header until the producer supplies the remaining words.
-      if (this.end - this.current < bytes) {
+      if (this.end - this.current < fetched) {
         return;
       }
-      for (let offset = 8; offset < bytes; offset += 4) {
-        word(this.current + offset);
+      for (let index = 2; index < bytes / 4; index++) {
+        word(index);
       }
+      const address = carried ? this.carriedAddress : this.current;
       if (opcode >= 8 && opcode <= 15) {
-        this.beforeDraw?.({ address: this.current, opcode, bytes });
-        this.drawTriangle(
-          Array.from({ length: bytes / 4 }, (_, index) => word(this.current + index * 4)),
-        );
+        this.beforeDraw?.({ address, opcode, bytes });
+        this.drawTriangle(Array.from({ length: bytes / 4 }, (_, index) => word(index)));
       } else {
         if (opcode === 0x24 || opcode === 0x25) {
-          this.beforeDraw?.({ address: this.current, opcode, bytes });
+          this.beforeDraw?.({ address, opcode, bytes });
         }
-        this.execute(
-          high,
-          low,
-          bytes > 8 ? word(this.current + 8) : 0,
-          bytes > 8 ? word(this.current + 12) : 0,
-        );
+        this.execute(high, low, bytes > 8 ? word(2) : 0, bytes > 8 ? word(3) : 0);
       }
-      this.commands.push({ address: this.current, high, low });
-      this.current += bytes;
+      this.commands.push({ address, high, low });
+      this.carried = [];
+      this.current += fetched;
     }
+  }
+
+  private fifoWord(address: number): number {
+    if (this.status & 1) {
+      let value = 0;
+      for (let i = 0; i < 4; i++) {
+        value = (value << 8) | this.signalByte((address + i) & 0xfff);
+      }
+      return value >>> 0;
+    }
+    if (address + 4 > this.ramView.byteLength) {
+      this.gap('rdp-range', 'RDP command bytes exceed installed RDRAM.');
+    }
+    return this.ramView.getUint32(address, false);
   }
 
   private execute(high: number, low: number, secondHigh = 0, secondLow = 0): void {
@@ -200,17 +228,22 @@ export class N64Display {
       case 0x2f:
         this.modeHigh = high & 0xffffff;
         this.modeLow = low;
+        this.texture.tlut = (high >>> 14) & 3;
         break;
       case 0x2d:
-        if ((high & 0x3003) !== 0 || (low & 0x03003003) !== 0) {
-          this.gap('rdp-scissor', 'Fractional/interlaced scissoring is not implemented.');
+        if ((low & 0x02000000) !== 0) {
+          this.gap('rdp-scissor', 'Interlaced (field) scissoring is not implemented.');
         }
+        // Bounds are 10.2 fixed point. A pixel is inside when its left edge
+        // and top line are at or past the lower bound and before the upper
+        // one, so fractional bounds round up to whole pixels.
         this.scissor = {
-          left: (high >>> 14) & 1023,
-          top: (high >>> 2) & 1023,
-          right: (low >>> 14) & 1023,
-          bottom: (low >>> 2) & 1023,
+          left: Math.ceil(((high >>> 12) & 4095) / 4),
+          top: Math.ceil((high & 4095) / 4),
+          right: Math.ceil(((low >>> 12) & 4095) / 4),
+          bottom: Math.ceil((low & 4095) / 4),
         };
+        this.updateClip();
         break;
       case 0x3f:
         this.colorImage = {
@@ -231,6 +264,12 @@ export class N64Display {
         break;
       case 0x33:
         this.texture.loadBlock(high, low, this.ramView);
+        break;
+      case 0x30:
+        this.texture.loadTlut(high, low, this.ramView);
+        break;
+      case 0x34:
+        this.texture.loadTile(high, low, this.ramView);
         break;
       case 0x37:
         this.fillColor = low;
@@ -282,11 +321,11 @@ export class N64Display {
     span.textured = true;
     span.depth = false;
     span.dz = 0;
-    span.left = Math.max(this.scissor.left, Math.ceil(left));
-    span.right = Math.min(this.colorImage.width, this.scissor.right, Math.ceil(right));
+    span.left = Math.max(this.clip.left, Math.ceil(left));
+    span.right = Math.min(this.colorImage.width, this.clip.right, Math.ceil(right));
     for (
-      let y = Math.max(this.scissor.top, Math.ceil(top));
-      y < Math.min(this.scissor.bottom, Math.ceil(bottom));
+      let y = Math.max(this.clip.top, Math.ceil(top));
+      y < Math.min(this.clip.bottom, Math.ceil(bottom));
       y++
     ) {
       span.y = y;
@@ -309,13 +348,34 @@ export class N64Display {
   /** Play tier: executes one non-triangle RDP command supplied directly by a
    * high-level microcode implementation, without an RDRAM command buffer. */
   submit(high: number, low: number, secondHigh = 0, secondLow = 0): void {
+    if (this.status & 2 || this.held.length) {
+      this.held.push([high, low, secondHigh, secondLow]);
+      return;
+    }
     this.execute(high, low, secondHigh, secondLow);
   }
 
   /** Play tier: draws a triangle whose coefficients a high-level microcode
    * implementation computed, through the same rasterizer and pixel pipeline. */
   submitTriangle(triangle: RdpTriangle): void {
+    if (this.status & 2 || this.held.length) {
+      this.held.push(triangle);
+      return;
+    }
     this.drawDecodedTriangle(triangle);
+  }
+
+  /** High-level submissions wait while the RDP is frozen (DPC status), as
+   * FIFO commands do; they run in order when it thaws. */
+  private drainHeld(): void {
+    while (this.held.length && (this.status & 2) === 0) {
+      const operation = this.held.shift()!;
+      if (Array.isArray(operation)) {
+        this.execute(operation[0]!, operation[1]!, operation[2]!, operation[3]!);
+      } else {
+        this.drawDecodedTriangle(operation as RdpTriangle);
+      }
+    }
   }
 
   private drawTriangle(words: number[]): void {
@@ -327,9 +387,10 @@ export class N64Display {
     if (cycle > 1) {
       this.gap('rdp-triangle-cycle', 'Triangles require a one- or two-cycle pixel pipeline.');
     }
-    if (triangle.level !== 0 || (this.modeHigh & 0x70000) !== 0) {
-      this.gap('rdp-texture-lod', 'Detail/sharpen/mipmap texture sampling is not implemented.');
-    }
+    // Approximation: with texture LOD enabled (mipmap, detail or sharpen)
+    // every pixel samples the triangle's base tile with an LOD fraction of
+    // zero, which is exact only where the texture is magnified. Per-pixel
+    // level selection from texel derivatives is not implemented.
     if (triangle.yh > triangle.ym || triangle.ym > triangle.yl) {
       this.gap('rdp-triangle-edges', 'Triangle Y edges are not ordered.');
     }
@@ -337,7 +398,7 @@ export class N64Display {
     const writer = this.pixels.prepare(this, triangle.tile);
     const fragments = rasterizeRdpSpans(
       triangle,
-      this.scissor,
+      this.clip,
       this.colorImage.width,
       (this.modeLow & 8) !== 0,
       this.span,
@@ -352,12 +413,45 @@ export class N64Display {
     });
   }
 
+  /** One- and two-cycle FillRectangle: an untextured rectangle through the
+   * combiner and blender, with exclusive 10.2 lower-right edges like a
+   * textured rectangle and no shade (shade inputs are zero). */
+  private combinedRectangle(high: number, low: number): void {
+    const left = ((low >>> 12) & 4095) / 4,
+      top = (low & 4095) / 4,
+      right = ((high >>> 12) & 4095) / 4,
+      bottom = (high & 4095) / 4,
+      span = this.span,
+      writer = this.pixels.prepare(this, 0);
+    span.textured = false;
+    span.depth = false;
+    span.dz = 0;
+    span.left = Math.max(this.clip.left, Math.ceil(left));
+    span.right = Math.min(this.colorImage.width, this.clip.right, Math.ceil(right));
+    for (
+      let y = Math.max(this.clip.top, Math.ceil(top));
+      y < Math.min(this.clip.bottom, Math.ceil(bottom));
+      y++
+    ) {
+      span.y = y;
+      for (let x = span.left; x < span.right; x++) {
+        span.coverage[x] = 8;
+        span.values.fill(0, x * 8, x * 8 + 8);
+      }
+      writer.write(span);
+    }
+  }
+
   private fillRectangle(high: number, low: number): void {
+    if (((this.modeHigh >>> 20) & 3) < 2) {
+      this.combinedRectangle(high, low);
+      return;
+    }
     if (((this.modeHigh >>> 20) & 3) !== 3 || high & 0x3003 || low & 0x3003) {
       this.gap('rdp-fill-cycle', 'Only integer rectangles in fill cycle are implemented.');
     }
     const image = this.colorImage,
-      scissor = this.scissor;
+      scissor = this.clip;
     if (image.format !== 0 || image.size < 2) {
       this.gap('rdp-color-format', 'Fill output currently requires RGBA16 or RGBA32.');
     }
@@ -376,30 +470,57 @@ export class N64Display {
     ) {
       this.gap('rdp-framebuffer', 'The fill rectangle exceeds or misaligns its RDRAM color image.');
     }
+    // Fill words alternate halves of the 32-bit fill color in 16-bit images.
+    // Hidden coverage bits follow each written word's low bit.
+    const ram = this.ramView,
+      hidden = this.pixels.hidden,
+      color = this.fillColor,
+      even = color >>> 16,
+      odd = color & 65535,
+      evenHidden = even & 1 ? 3 : 0,
+      oddHidden = odd & 1 ? 3 : 0,
+      wideHidden = color & 1 ? 3 : 0;
     for (let y = top; y < bottom; y++) {
+      const row = image.address + y * image.width * bytes;
       for (let x = left; x < right; x++) {
-        const address = image.address + (y * image.width + x) * bytes;
+        const address = row + x * bytes;
         if (bytes === 2) {
-          this.ramView.setUint16(
-            address,
-            address & 2 ? this.fillColor & 65535 : this.fillColor >>> 16,
-            false,
-          );
+          const second = (address & 2) !== 0;
+          ram.setUint16(address, second ? odd : even, false);
+          hidden[address >>> 1] = second ? oddHidden : evenHidden;
         } else {
-          this.ramView.setUint32(address, this.fillColor, false);
+          ram.setUint32(address, color, false);
+          hidden[address >>> 1] = wideHidden;
+          hidden[(address >>> 1) + 1] = wideHidden;
         }
-        this.pixels.fillHidden(
-          address,
-          bytes,
-          bytes === 2
-            ? address & 2
-              ? this.fillColor & 65535
-              : this.fillColor >>> 16
-            : this.fillColor,
-        );
       }
     }
-    this.fills.push({ ...image, left, top, right, bottom, color: this.fillColor });
+    this.fills.push({
+      format: image.format,
+      size: image.size,
+      width: image.width,
+      address: image.address,
+      left,
+      top,
+      right,
+      bottom,
+      color,
+    });
+  }
+
+  /** Play tier: restrict drawing to rows [top, bottom). */
+  setBand(top: number, bottom: number): void {
+    this.band = { top, bottom };
+    this.updateClip();
+  }
+
+  private updateClip(): void {
+    this.clip = {
+      left: this.scissor.left,
+      top: Math.max(this.scissor.top, this.band.top),
+      right: this.scissor.right,
+      bottom: Math.min(this.scissor.bottom, this.band.bottom),
+    };
   }
 
   snapshot() {
@@ -409,6 +530,8 @@ export class N64Display {
       current: this.current,
       status: this.status,
       startPending: this.startPending,
+      carried: [...this.carried],
+      carriedAddress: this.carriedAddress,
       stateWords: [...this.stateWords],
       commands: this.commands.map((command) => ({ ...command })),
       fills: this.fills.map((fill) => ({ ...fill })),
@@ -421,6 +544,7 @@ export class N64Display {
       texture: this.texture.snapshot(),
       pixels: this.pixels.snapshot(),
       triangles: this.triangles.map((triangle) => ({ ...triangle })),
+      held: [...this.held],
     };
   }
 
@@ -430,6 +554,8 @@ export class N64Display {
     this.current = state.current;
     this.status = state.status;
     this.startPending = state.startPending;
+    this.carried = [...(state.carried ?? [])];
+    this.carriedAddress = state.carriedAddress ?? 0;
     this.stateWords.set(state.stateWords);
     this.commands.length = 0;
     for (const command of state.commands) {
@@ -441,6 +567,7 @@ export class N64Display {
     }
     this.colorImage = { ...state.colorImage };
     this.scissor = { ...state.scissor };
+    this.updateClip();
     this.modeHigh = state.modeHigh;
     this.modeLow = state.modeLow;
     this.fillColor = state.fillColor;
@@ -451,5 +578,6 @@ export class N64Display {
     for (const triangle of state.triangles) {
       this.triangles.push({ ...triangle });
     }
+    this.held = [...(state.held ?? [])];
   }
 }

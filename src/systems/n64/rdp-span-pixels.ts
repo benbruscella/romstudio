@@ -1,4 +1,4 @@
-import { PreparedRdpCombiner } from './rdp-combiner.js';
+import { PreparedRdpCombiner, rdpNoise } from './rdp-combiner.js';
 import { decodeRdpDepth, encodeRdpDepth, rdpPerspectiveCoordinate } from './rdp-pixels.js';
 import type { N64PixelPipeline, RdpPixelState } from './rdp-pixels.js';
 import type { RdpSpan } from './rdp-triangle.js';
@@ -12,6 +12,7 @@ const clamp = (value: number) => Math.max(0, Math.min(255, Math.floor(value)));
 export class PreparedRdpPixels {
   private readonly combine: PreparedRdpCombiner;
   private readonly sample: (s: number, t: number) => number;
+  private readonly sample1: ((s: number, t: number) => number) | undefined;
   private readonly blend = new Float64Array(16);
   private readonly bytes: number;
   private readonly high: number;
@@ -42,7 +43,9 @@ export class PreparedRdpPixels {
     const cycle = (this.high >>> 20) & 3,
       low = this.low;
     this.combine = new PreparedRdpCombiner(words, cycle, unsupported);
-    this.sample = texture.prepare(tile, !!(this.high & 0x2000 && this.high & 0xc00 && !copy));
+    const filtered = !!(this.high & 0x2000 && this.high & 0xc00 && !copy);
+    this.sample = texture.prepare(tile, filtered);
+    this.sample1 = this.combine.usesTexel1 ? texture.prepare((tile + 1) & 7, filtered) : undefined;
     this.depthImage = words[125]! & 0x3ffffff;
     this.primitiveDepth = (words[93]! >>> 16) & 32767;
     this.primitiveDz = words[93]! & 65535;
@@ -146,13 +149,16 @@ export class PreparedRdpPixels {
       dz = depthEnabled ? Math.max(1, Math.ceil(primitive ? this.primitiveDz : span.dz * 8)) : 1,
       depthMode = (low >>> 10) & 3,
       force = (low & 0x4000) !== 0,
-      destination = (low >>> 8) & 3;
+      destination = (low >>> 8) & 3,
+      badFormat = image.format !== 0 || image.size < 2,
+      // log2(delta Z) is stored in the depth word's low and hidden bits.
+      exponent = Math.min(15, Math.floor(Math.log2(dz)));
     for (let x = left; x < right; x++) {
       let coverage = span.coverage[x]!;
       if (!coverage) {
         continue;
       }
-      if (image.format !== 0 || image.size < 2) {
+      if (badFormat) {
         this.unsupported('rdp-color-format', 'Drawing currently requires RGBA16 or RGBA32 output.');
       }
       const address = rowAddress + x * bytes,
@@ -160,7 +166,8 @@ export class PreparedRdpPixels {
       if (address < 0 || address + bytes > ram.byteLength || address % bytes) {
         this.unsupported('rdp-framebuffer', 'A drawn pixel exceeds or misaligns its color image.');
       }
-      let texel = 0;
+      let texel = 0,
+        texel1 = 0;
       if (span.textured) {
         let s = values[offset + 4]!,
           t = values[offset + 5]!;
@@ -170,6 +177,9 @@ export class PreparedRdpPixels {
           t = rdpPerspectiveCoordinate(t, w);
         }
         texel = this.sample(Math.floor(s), Math.floor(t));
+        if (this.sample1) {
+          texel1 = this.sample1(Math.floor(s), Math.floor(t));
+        }
       }
       if (this.copy) {
         out[0] = texel >>> 24;
@@ -191,7 +201,9 @@ export class PreparedRdpPixels {
         for (let c = 0; c < 4; c++) {
           sources[4 + c] = (texel >>> (24 - c * 8)) & 255;
           sources[12 + c] = clamp(values[offset + c]!);
+          sources[23 + c] = (texel1 >>> (24 - c * 8)) & 255;
         }
+        sources[27] = rdpNoise(x, span.y);
         this.combine.evaluate();
       }
       if (low & 1 && out[3]! < blend[11]!) {
@@ -215,7 +227,7 @@ export class PreparedRdpPixels {
         z = Math.max(0, Math.min(0x3ffff, Math.floor(depth * 8)));
         const packed = ram.getUint16(depthAddress, false);
         oldZ = decodeRdpDepth(packed);
-        const tolerance = Math.max(dz, 2 ** Math.max(0, 6 - (packed >>> 13)));
+        const tolerance = Math.max(dz, 1 << Math.max(0, 6 - (packed >>> 13)));
         const pass =
           oldZ === 0x3ffff ||
           (depthMode === 3
@@ -312,7 +324,6 @@ export class PreparedRdpPixels {
         );
       }
       if (!this.copy && low & 32) {
-        const exponent = Math.min(15, Math.floor(Math.log2(dz)));
         ram.setUint16(depthAddress, encodeRdpDepth(z) | (exponent >>> 2), false);
         hidden[depthAddress >>> 1] = exponent & 3;
       }

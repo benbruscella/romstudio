@@ -1,4 +1,5 @@
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
+import { sm64Hardware } from './fixture.js';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../../../../core.js';
@@ -113,6 +114,7 @@ export async function packageSm64Playback(
       signal: await asset(prepared.files['signal.bin']!),
     },
     cartridgeSha256: prepared.media.identity.canonicalSha256,
+    hardware: sm64Hardware,
     width: 320,
     height: 240,
   };
@@ -223,6 +225,7 @@ export async function packageSm64Playback(
       'render',
       'input',
       'checkpoint',
+      'hardware',
       'player',
       // Play tier: high-level Fast3D tasks and the parallel RDP stream.
       'fast3d',

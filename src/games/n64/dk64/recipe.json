@@ -1,0 +1,36 @@
+{
+  "id": "dk64-us-revision-0",
+  "version": 1,
+  "title": "Donkey Kong 64 — USA",
+  "system": "n64",
+  "timing": "n64-ntsc",
+  "delivery": "local",
+  "mediaDirectory": "roms/n64/dk64",
+  "media": [
+    {
+      "name": "Donkey Kong 64 (USA).z64",
+      "role": "rom",
+      "sha256": "b6347d9f1f75d38a88d829b4f80b1acf0d93344170a5fbe9546c484dae416ce3"
+    }
+  ],
+  "cartridge": {
+    "bytes": 33554432,
+    "byteOrder": "big-endian",
+    "gameCode": "NDOE",
+    "revision": 0,
+    "canonicalSha256": "b6347d9f1f75d38a88d829b4f80b1acf0d93344170a5fbe9546c484dae416ce3",
+    "canonicalSha1": "cf806ff2603640a748fca5026ded28802f1f4a50",
+    "cic": "6105",
+    "bootCodeCrc32": "98bc2c86"
+  },
+  "hardware": {
+    "rdramBytes": 8388608,
+    "tvType": "NTSC",
+    "eepromBytes": 512
+  },
+  "launch": {
+    "entryPoint": 2147484672,
+    "entryRomOffset": 4096
+  },
+  "status": "identified-local-study"
+}

@@ -215,3 +215,20 @@ test('all vector selectors preserve snapshot operands when either input aliases 
     }
   }
 });
+
+test('VMULU and VMACU round like VMULF but clamp negative results to zero and saturate unsigned', () => {
+  const vector = new RspVector((detail): never => {
+    throw Error(detail);
+  });
+  const left = [0x4000, 0xffff, 0x8000, 0xc000, 0x7fff, 0, 1, 0x8000],
+    right = [0x4000, 1, 0x8000, 0x4000, 0x7fff, 5, 1, 0x7fff];
+  left.forEach((value, lane) => vector.setLane(1, lane, value));
+  right.forEach((value, lane) => vector.setLane(2, lane, value));
+  vector.multiply('unsigned-fractional', false, 3, 1, 2, 0);
+  assert.deepEqual([...vector.registers.subarray(24, 32)], [0x2000, 0, 0xffff, 0, 0x7ffe, 0, 0, 0]);
+  // Accumulating 0x8000 × 0x8000 twice moves bit 32 into the high slice
+  // with a clear middle sign bit, so the middle slice passes through.
+  vector.multiply('unsigned-fractional', true, 3, 1, 2, 0);
+  assert.equal(vector.lane(3, 2), 0x0000);
+  assert.equal(vector.lane(3, 0), 0x4000);
+});

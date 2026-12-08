@@ -18,12 +18,19 @@ import { titles, resolveTitleId } from './titles.js';
 import { buildSite } from './build/site.js';
 import { buildGames, planGameBuilds } from './build/games.js';
 import { rebuildQueue } from './build/rebuild.js';
-import { siteDirectory, workDirectory } from './paths.js';
+import { siteDirectory, workDirectory, gameBuildDirectory } from './paths.js';
 import { watch } from 'node:fs';
 import { bundleMedia, importMedia } from './cli/media-bundle.js';
 import { deploySetup } from './cli/deploy-setup.js';
 import { identifyPaths, describeIdentification } from './cli/identify.js';
 import { bootSm64Graphics } from './games/n64/sm64/recovery/graphics.js';
+import { measurePlay, describeMeasurement } from './cli/measure.js';
+import {
+  loadSm64Package,
+  driveSm64Route,
+  compareSm64Tiers,
+  type RoutePlan,
+} from './games/n64/sm64/recovery/route.js';
 
 const usage = `ROM Studio ${VERSION} — understand old games, build for the web
 
@@ -39,6 +46,15 @@ Build and play:
   roms build-game <system/game>        Package one game with the current code
   roms verify-game <system/game>       Rerun recovery and original/static verification
   roms preview [--port 4170]            Serve the existing static site
+  roms measure <system/game> [--seconds 20] [--warmup 5] [--query present=immediate]
+      Play the built site in Chrome and record frame pacing and audio underruns.
+      Also --route <json>, --polls <n>, --period <ms> (default: the game's, from guest time), --headed, --screenshot <png>,
+      --shots <dir> [--shot-every <polls>] (canvas every N polls), --out <json>,
+      --latency <n> (send n key presses and record input-to-picture latency).
+  roms route n64/sm64 --plan <plan.json> --out <route.json> [--shots <dir>]
+      Generate a controller route by steering Mario through the plan's waypoints.
+  roms route n64/sm64 --check <route.json> [--polls <n>]
+      Replay a route in the play and reference tiers; compare game state and pictures.
 
 CI media inputs:
   roms media bundle [--out <file>]      Prepare the pinned inputs for CI
@@ -73,7 +89,7 @@ function argumentsFor(args: string[]): { files: string[]; flags: Record<string, 
     flags: Record<string, string> = {};
   for (let n = 0; n < args.length; n++) {
     const arg = args[n]!;
-    if (arg === '--json' || arg === '--deploy' || arg === '--quiet') {
+    if (arg === '--json' || arg === '--deploy' || arg === '--quiet' || arg === '--headed') {
       if (flags[arg.slice(2)]) {
         throw new Diagnostic('CLI_OPTION', `Duplicate ${arg}.`);
       }
@@ -95,6 +111,18 @@ function argumentsFor(args: string[]): { files: string[]; flags: Record<string, 
           '--system',
           '--domain',
           '--until',
+          '--seconds',
+          '--warmup',
+          '--period',
+          '--route',
+          '--query',
+          '--polls',
+          '--screenshot',
+          '--shots',
+          '--shot-every',
+          '--plan',
+          '--latency',
+          '--check',
         ].includes(arg)
       ) {
         throw new Diagnostic('CLI_OPTION', `Unknown option ${arg}.`);
@@ -256,6 +284,92 @@ async function main(): Promise<void> {
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
     return;
+  }
+  if (command === 'measure') {
+    if (files.length !== 1) {
+      throw new Diagnostic('CLI_INPUT', 'Use roms measure <system/game>, for example n64/sm64.');
+    }
+    const game = resolveTitleId(files[0]!, flags.system);
+    const number = (name: string, fallback: number) => {
+      const value = flags[name] === undefined ? fallback : Number(flags[name]);
+      if (!Number.isFinite(value) || value < 0) {
+        throw new Diagnostic('CLI_OPTION', `--${name} needs a non-negative number.`);
+      }
+      return value;
+    };
+    const route = flags.route
+      ? (JSON.parse((await readBounded(flags.route, 1 << 20)).toString('utf8')) as unknown[])
+      : undefined;
+    const result = await measurePlay({
+      site: siteDirectory,
+      game,
+      seconds: number('seconds', 20),
+      warmup: number('warmup', 5),
+      // Default: the game's own period, measured from guest time.
+      ...(flags.period ? { period: number('period', 0) } : {}),
+      ...(route ? { route } : {}),
+      ...(flags.query ? { query: flags.query } : {}),
+      ...(flags.headed ? { headed: true } : {}),
+      ...(flags.polls ? { untilPolls: number('polls', 0) } : {}),
+      ...(flags.screenshot ? { screenshot: resolve(flags.screenshot) } : {}),
+      ...(flags.shots ? { shots: resolve(flags.shots) } : {}),
+      ...(flags['shot-every'] ? { shotEvery: number('shot-every', 25) } : {}),
+      ...(flags.latency ? { latency: number('latency', 0) } : {}),
+      onProgress: (message) => console.error(message),
+    });
+    const stamp = result.measuredAt.replace(/[:.]/g, '-');
+    const output = resolve(
+      flags.out ?? join(workDirectory, 'measure', game.replace('/', '-'), `${stamp}.json`),
+    );
+    await mkdir(resolve(output, '..'), { recursive: true });
+    await writeFile(output, JSON.stringify(result, null, 2) + '\n');
+    console.log(describeMeasurement(result));
+    console.log(`Saved ${output}`);
+    return;
+  }
+  if (command === 'route') {
+    if (files.length !== 1 || resolveTitleId(files[0]!, flags.system) !== 'n64/sm64') {
+      throw new Diagnostic('CLI_INPUT', 'Routes are available for n64/sm64.');
+    }
+    const pkg = await loadSm64Package(gameBuildDirectory('n64/sm64'));
+    const progress = (message: string) => console.error(message);
+    if (flags.plan && flags.out) {
+      const plan = JSON.parse(
+        (await readBounded(flags.plan, 1 << 20)).toString('utf8'),
+      ) as RoutePlan;
+      const result = await driveSm64Route(pkg, plan, {
+        ...(flags.shots ? { shots: resolve(flags.shots) } : {}),
+        ...(flags['shot-every'] ? { shotEvery: Number(flags['shot-every']) } : {}),
+        onProgress: progress,
+      });
+      await writeFile(resolve(flags.out), JSON.stringify(result.route) + '\n');
+      console.log(
+        `Route of ${result.route.length} events over ${result.polls} polls: ${resolve(flags.out)}`,
+      );
+      for (const step of result.steps) {
+        console.log(
+          `  step ${step.step} done at poll ${step.poll}: (${Math.round(step.x)}, ${Math.round(step.y)}, ${Math.round(step.z)}), action ${step.action.toString(16)}`,
+        );
+      }
+      return;
+    }
+    if (flags.check) {
+      const route = JSON.parse((await readBounded(flags.check, 1 << 22)).toString('utf8')) as {
+        poll: number;
+        input: { pressed: string[] };
+      }[];
+      const polls = flags.polls ? Number(flags.polls) : route[route.length - 1]!.poll;
+      const result = await compareSm64Tiers(pkg, route, polls, { onProgress: progress });
+      console.log(JSON.stringify(result, null, 2));
+      if (result.firstMismatch || !result.picturesWithin) {
+        process.exitCode = 1;
+      }
+      return;
+    }
+    throw new Diagnostic(
+      'CLI_INPUT',
+      'Use --plan <plan.json> --out <route.json>, or --check <route.json>.',
+    );
   }
   const selected = resolveTitleId(flags.title ?? 'c64/lemmings', flags.system);
   const title = titles[selected];

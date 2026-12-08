@@ -51,6 +51,8 @@ const vectorOperations: Readonly<Record<number, string>> = {
 const multiplyKinds: Readonly<Record<string, RspMultiplyKind>> = {
   VMULF: 'fractional',
   VMACF: 'fractional',
+  VMULU: 'unsigned-fractional',
+  VMACU: 'unsigned-fractional',
   VMUDL: 'unsigned-high',
   VMADL: 'unsigned-high',
   VMUDM: 'signed-unsigned',
@@ -261,7 +263,8 @@ function lower(i: RspInstruction): string {
   if (i.opcode === 18 && rs >= 16) {
     const kind = multiplyKinds[mnemonic];
     if (kind) {
-      const accumulate = mnemonic.startsWith('VMAD') || mnemonic === 'VMACF';
+      const accumulate =
+        mnemonic.startsWith('VMAD') || mnemonic === 'VMACF' || mnemonic === 'VMACU';
       return `s.vector.multiply('${kind}', ${accumulate}, ${shift}, ${rd}, ${rt}, ${i.element});`;
     }
     return `s.vector.execute('${mnemonic}', ${shift}, ${rd}, ${rt}, ${i.element});`;
@@ -446,6 +449,8 @@ export function liftRsp(instructions: readonly RspInstruction[]) {
     'STV',
     'VMULF',
     'VMACF',
+    'VMULU',
+    'VMACU',
     'VMUDL',
     'VMUDM',
     'VMUDN',
@@ -500,11 +505,11 @@ export function liftRsp(instructions: readonly RspInstruction[]) {
   for (const instruction of unique) {
     const name = `at_${instruction.address.toString(16)}_${instruction.word.toString(16)}`;
     let policy = 'BARRIER',
-      check = '',
       wait = '';
     if (
       safeLocal.has(instruction.mnemonic) ||
       (['LRV', 'SRV'].includes(instruction.mnemonic) && instruction.element === 0) ||
+      ['LPV', 'LUV', 'SPV', 'SUV'].includes(instruction.mnemonic) ||
       (['CFC2', 'CTC2'].includes(instruction.mnemonic) && instruction.rd < 3)
     ) {
       policy = 'LOCAL';
@@ -515,10 +520,6 @@ export function liftRsp(instructions: readonly RspInstruction[]) {
     }
     if (instruction.mnemonic === 'MFC0' && [4, 5, 6, 10, 11].includes(instruction.rd)) {
       policy = 'STABLE_READ';
-    }
-    if (['LPV', 'LUV', 'SPV', 'SUV'].includes(instruction.mnemonic) && instruction.element === 0) {
-      policy = 'PACKED';
-      check = `, check: s => ((s.r(${instruction.rs}) + ${instruction.signedImmediate}) & 7) === 0`;
     }
     if (
       policy === 'STABLE_READ' &&
@@ -541,7 +542,7 @@ export function liftRsp(instructions: readonly RspInstruction[]) {
     );
     const row = rows.get(instruction.address) ?? [];
     row.push(
-      `[${instruction.word}, {word: ${instruction.word}, execute: ${name}, policy: ${policy}${check}${wait}}]`,
+      `[${instruction.word}, {word: ${instruction.word}, execute: ${name}, policy: ${policy}${wait}}]`,
     );
     rows.set(instruction.address, row);
   }
@@ -552,7 +553,7 @@ export function liftRsp(instructions: readonly RspInstruction[]) {
     "export const architecture = 'n64-rsp';",
     ...functions,
     '// Static instruction effects: device writes and unknown operations are barriers.',
-    'const BARRIER = 0, LOCAL = 1, BRANCH = 2, STABLE_READ = 3, PACKED = 4;',
+    'const BARRIER = 0, LOCAL = 1, BRANCH = 2, STABLE_READ = 3;',
     'const program = [',
     ...Array.from({ length: 1024 }, (_, i) => {
       const variants = rows.get(i * 4);
@@ -580,7 +581,7 @@ export function liftRsp(instructions: readonly RspInstruction[]) {
     '  let count = 0;',
     '  while (count < maximum) {',
     '    const word = s.bus.instruction(s.pc), entry = entryAt(s.pc, word);',
-    '    if (!entry || !(entry.policy === LOCAL || (entry.policy === BRANCH && !s.inBranchDelaySlot) || (entry.policy === STABLE_READ && stableReads) || (entry.policy === PACKED && entry.check?.(s)))) break;',
+    '    if (!entry || !(entry.policy === LOCAL || (entry.policy === BRANCH && !s.inBranchDelaySlot) || (entry.policy === STABLE_READ && stableReads))) break;',
     '    const wait = entry.wait, remaining = maximum - count;',
     '    if (wait && stableReads && pureFetch && remaining >= 3 && !s.inBranchDelaySlot && s.nextPc === ((s.pc + 4) & 4095)) {',
     '      const branchWord = s.bus.instruction((s.pc + 4) & 4095), zero = wait.branches.get(branchWord);',
@@ -618,7 +619,7 @@ export function liftRsp(instructions: readonly RspInstruction[]) {
       "import type { RspMachine } from '../runtime/rsp.js';\n" +
       'type Operation = (s: RspMachine, fetchedWord?: number) => void;\n' +
       'type ControlWait = {register: number; destination: number; branches: ReadonlyMap<number, boolean>};\n' +
-      'type Entry = {wait?: ControlWait; word: number; execute: Operation; policy: number; check?: (s: RspMachine) => boolean};\n' +
+      'type Entry = {wait?: ControlWait; word: number; execute: Operation; policy: number};\n' +
       javascript
         .replace(
           /function (at_[a-f0-9_]+)\(s, fetchedWord\)/g,

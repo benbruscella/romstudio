@@ -2,9 +2,11 @@ import { BrowserAudio } from '../../../web/audio.js';
 import { browserKey } from '../../../web/keyboard.js';
 import { deskView } from '../../../web/desk/view.js';
 import type { DeskRun, DeskState, DeskStepKind, DeskTarget } from '../../../web/desk/types.js';
+import { n64AudioHeadroomSeconds } from './protocol.js';
 import type {
   N64DeskRequest,
   N64ExecutionTier,
+  N64InputMark,
   N64WorkerRequest,
   N64WorkerReply,
   N64WebTitle,
@@ -25,7 +27,7 @@ if (!context) {
 const play = get<HTMLButtonElement>('play'),
   pause = get<HTMLButtonElement>('pause');
 const status = get('status'),
-  audio = new BrowserAudio(),
+  audio = new BrowserAudio(n64AudioHeadroomSeconds),
   held = new Set<string>();
 let worker: Worker | undefined,
   title: N64WebTitle,
@@ -53,6 +55,7 @@ function deskCall<T>(request: N64DeskRequest): Promise<T> {
     post({ type: 'desk', id, request });
   });
 }
+const rdramRegion = { id: 'rdram', label: 'RDRAM (KSEG0 addresses)', start: 0x80000000, size: 0 };
 const deskTarget: DeskTarget = {
   system: 'n64',
   steps: [
@@ -69,7 +72,8 @@ const deskTarget: DeskTarget = {
     { kind: 'frame', label: 'Frame', title: 'Run to the next VI FullSync' },
   ],
   memory: [
-    { id: 'rdram', label: 'RDRAM (KSEG0 addresses)', start: 0x80000000, size: 0x400000 },
+    // Sized from the cartridge's declared RDRAM when the machine is ready.
+    rdramRegion,
     { id: 'dmem', label: 'RSP DMEM', start: 0, size: 0x1000 },
     { id: 'imem', label: 'RSP IMEM', start: 0, size: 0x1000 },
   ],
@@ -124,6 +128,120 @@ function startSound(): void {
       get('sound-note').textContent = 'Press Enable sound to retry audio.';
     });
 }
+// Presentation (issue #11): by default a finished picture waits for the next
+// animation frame, so the canvas changes in step with the display.
+// `?present=immediate` draws on arrival instead, for comparison runs.
+const search = new URLSearchParams(location.search);
+const presentImmediately = search.get('present') === 'immediate',
+  presentNewest = search.get('present') === 'raf';
+let pendingPixels: Uint8Array | undefined;
+/** Paced presentation (the default): a picture with guest time t is shown on
+ * the first animation frame at or after t + offset. The offset follows the
+ * latest-arriving picture of the last two seconds, so pictures produced or
+ * drawn unevenly are shown evenly, but it never exceeds the earliest by more
+ * than one game frame: the added latency is bounded by one period. */
+const paced = {
+  queue: [] as { pixels: Uint8Array; due: number; marks: N64InputMark[] }[],
+  window: [] as number[],
+  // The game's own frame period: the median guest time between pictures
+  // (40 ms for a 25 Hz PAL game, 33 ms for 30 Hz NTSC), not a fixed value.
+  deltas: [] as number[],
+  lastGuest: undefined as number | undefined,
+};
+function framePeriod(): number {
+  const sorted = [...paced.deltas].sort((a, b) => a - b);
+  return sorted.length ? Math.min(100, Math.max(10, sorted[sorted.length >> 1]!)) : 40;
+}
+function arrive(pixels: Uint8Array, frameTicks: number, marks: N64InputMark[]): void {
+  const guest = frameTicks / 93750,
+    needed = performance.now() - guest,
+    w = paced.window;
+  if (paced.lastGuest !== undefined && guest > paced.lastGuest) {
+    paced.deltas.push(guest - paced.lastGuest);
+    if (paced.deltas.length > 25) {
+      paced.deltas.shift();
+    }
+  }
+  paced.lastGuest = guest;
+  // A load, pause or reset moves the guest clock against the wall clock:
+  // start again from this picture rather than waiting or rushing.
+  if (w.length && Math.abs(needed - Math.min(...w)) > 500) {
+    w.length = 0;
+    for (const frame of paced.queue.splice(0)) {
+      pendingMarks.push(...frame.marks);
+    }
+  }
+  const period = framePeriod();
+  if (w.length && needed < Math.min(...w) - period) {
+    // Earlier than any recent picture: the machine banked time during a
+    // level load. Keep the schedule rather than re-anchoring to it.
+    const floor = Math.min(...w);
+    paced.queue.push({
+      pixels,
+      due: guest + Math.min(Math.max(...w), floor + period),
+      marks,
+    });
+    return;
+  }
+  w.push(needed);
+  if (w.length > 50) {
+    w.shift();
+  }
+  const floor = Math.min(...w),
+    offset = Math.min(Math.max(...w), floor + period);
+  paced.queue.push({ pixels, due: guest + offset, marks });
+}
+function presentDue(): void {
+  const now = performance.now();
+  let chosen: (typeof paced.queue)[number] | undefined;
+  while (paced.queue.length && paced.queue[0]!.due <= now + 4) {
+    // Pictures overtaken before their turn are skipped; their marks go on.
+    if (chosen) {
+      pendingMarks.push(...chosen.marks);
+    }
+    chosen = paced.queue.shift()!;
+  }
+  if (chosen) {
+    pendingMarks.push(...chosen.marks);
+    present(chosen.pixels);
+  }
+}
+// Measured key presses travelling with the next picture to be presented.
+let pendingMarks: N64InputMark[] = [];
+// Epoch time of the key event being forwarded, while measuring.
+let keyMark: number | undefined;
+// Measurement (`?measure`): timestamps in epoch milliseconds, read by
+// `roms measure` through window.romStudioMeasure.
+const measure = search.has('measure')
+  ? {
+      produced: [] as { at: number; ticks: number; polls: number }[],
+      drawn: [] as number[],
+      arrived: [] as number[],
+      presented: [] as number[],
+      inputs: [] as N64InputMark[],
+      busy: 0,
+      rdpBusy: 0,
+      stalled: 0,
+      started: 0,
+      last: { polls: 0, ticks: 0, fullSyncs: 0, highLevelTasks: 0 },
+      gap: undefined as string | undefined,
+    }
+  : undefined;
+const epoch = () => performance.timeOrigin + performance.now();
+if (measure) {
+  (window as unknown as { romStudioMeasure: unknown }).romStudioMeasure = {
+    snapshot: () => ({ ...measure, audio: { ...audio.stats, active: audio.active } }),
+  };
+}
+function present(pixels: Uint8Array): void {
+  draw(pixels);
+  if (measure) {
+    const at = epoch();
+    measure.presented.push(at);
+    measure.inputs.push(...pendingMarks.map((mark) => ({ ...mark, presented: at })));
+    pendingMarks = [];
+  }
+}
 function draw(pixels: Uint8Array): void {
   context!.putImageData(
     new ImageData(Uint8ClampedArray.from(pixels), canvas.width, canvas.height),
@@ -154,7 +272,7 @@ function begin(automatic = false): void {
   pause.disabled = false;
   status.textContent = 'Playing';
   status.dataset.state = 'playing';
-  if (!automatic || audio.active) {
+  if (!automatic || audio.active || measure) {
     startSound();
   }
   post({ type: 'play' });
@@ -213,7 +331,12 @@ function input(): void {
       }
     }
   }
-  post({ type: 'input', input: { pressed: [...keys], stickX, stickY } });
+  post({
+    type: 'input',
+    input: { pressed: [...keys], stickX, stickY },
+    ...(keyMark !== undefined ? { mark: keyMark } : {}),
+  });
+  keyMark = undefined;
 }
 play.addEventListener('click', () => {
   audio.stop();
@@ -265,6 +388,9 @@ for (const type of ['keydown', 'keyup'] as const) {
     if (event.target instanceof Element && event.target.closest('input,textarea,select')) {
       return;
     }
+    if (measure && type === 'keydown' && !event.repeat) {
+      keyMark = performance.timeOrigin + event.timeStamp;
+    }
     if (key(browserKey(event), type === 'keydown', event.repeat)) {
       event.preventDefault();
     }
@@ -308,6 +434,11 @@ function animate(): void {
   if (running) {
     input();
   }
+  if (pendingPixels) {
+    present(pendingPixels);
+    pendingPixels = undefined;
+  }
+  presentDue();
   requestAnimationFrame(animate);
 }
 
@@ -412,6 +543,7 @@ async function start(): Promise<void> {
     if (message.type === 'ready') {
       const first = !ready && !started;
       ready = true;
+      rdramRegion.size = message.ramBytes;
       draw(message.pixels);
       play.disabled = false;
       const automatic = !restart;
@@ -425,8 +557,37 @@ async function start(): Promise<void> {
         desk.ready();
       }
     } else {
+      const marks = message.timing?.marks ?? [];
       if (message.pixels) {
-        draw(message.pixels);
+        measure?.arrived.push(epoch());
+        if (presentImmediately) {
+          pendingMarks.push(...marks);
+          present(message.pixels);
+        } else if (presentNewest || message.frameTicks === undefined) {
+          pendingMarks.push(...marks);
+          pendingPixels = message.pixels;
+        } else {
+          arrive(message.pixels, message.frameTicks, marks);
+        }
+      } else {
+        pendingMarks.push(...marks);
+      }
+      if (measure && message.timing) {
+        measure.produced.push(...message.timing.produced);
+        measure.drawn.push(...message.timing.drawn);
+        measure.busy += message.timing.busy;
+        measure.rdpBusy += message.timing.rdpBusy;
+        measure.stalled += message.timing.stalled;
+        measure.started ||= epoch();
+        measure.last = {
+          polls: message.polls,
+          ticks: message.ticks,
+          fullSyncs: message.fullSyncs,
+          highLevelTasks: message.highLevelTasks,
+        };
+        if (message.gap) {
+          measure.gap = message.gap.detail;
+        }
       }
       if (sound && running) {
         audio.queue(message.audio, 2);
@@ -448,7 +609,18 @@ async function start(): Promise<void> {
   const tier: N64ExecutionTier =
     new URLSearchParams(location.search).get('tier') === 'reference' ? 'reference' : 'play';
   canvas.dataset.tier = tier;
-  post({ type: 'load', base: base.href, tier });
+  // ?rdp=N chooses the number of play tier band workers, for measurement.
+  const rdpWorkers = Number(new URLSearchParams(location.search).get('rdp'));
+  post({
+    type: 'load',
+    base: base.href,
+    tier,
+    ...(rdpWorkers >= 1 && rdpWorkers <= 8 ? { rdpWorkers: Math.floor(rdpWorkers) } : {}),
+  });
+  if (measure) {
+    const route = (window as unknown as { romStudioRoute?: unknown }).romStudioRoute;
+    post({ type: 'measure', ...(Array.isArray(route) ? { route } : {}) });
+  }
 }
 requestAnimationFrame(animate);
 void start().catch((error) => failure((error as Error).message));

@@ -1,32 +1,39 @@
-import { N64System } from '../../../../systems/n64/system.js';
+import type { N64System } from '../../../../systems/n64/system.js';
+import {
+  hardwareOf,
+  n64Ipl3,
+  prepareN64Startup,
+  type N64BootFacts,
+} from '../../../../systems/n64/startup.js';
 import { sm64Entry } from '../code/startup.js';
 
-/** Declared post-IPL3 fixture. The cartridge boot program, PIF/CIC handshake
- * and physical RDRAM initialization have not been executed or verified. */
-export const sm64StartupFixture = {
+/** SM64 EU's boot facts (see recipe.json): base 4 MiB RDRAM, PAL, 4 Kbit
+ * EEPROM. The shared post-IPL3 fixture is declared, not executed. */
+export const sm64BootFacts: N64BootFacts = {
   entry: sm64Entry.address,
-  cartridgeOffset: 0x1000,
-  loadedBytes: 0x100000,
   ramBytes: 0x400000,
+  tvType: 'PAL',
+  eepromBytes: 512,
+  cic: '6102',
+};
+
+/** SM64's console facts, for every machine its recovery builds. */
+export const sm64Hardware = hardwareOf(sm64BootFacts);
+
+/** Recorded in reports; unchanged from the fixture SM64's evidence used. */
+export const sm64StartupFixture = {
+  entry: sm64BootFacts.entry,
+  cartridgeOffset: n64Ipl3.cartridgeOffset,
+  loadedBytes: n64Ipl3.loadedBytes,
+  ramBytes: sm64BootFacts.ramBytes,
   ramFill: 0,
   initialRegisters: 'zero',
-  tvType: 'PAL',
-  romBase: 0xb0000000,
-  eepromBytes: 512,
+  tvType: sm64BootFacts.tvType,
+  romBase: n64Ipl3.romBase,
+  eepromBytes: sm64BootFacts.eepromBytes,
   consoleReset: 'unverified',
 } as const;
 
 export function prepareSm64Startup(cartridge: Uint8Array): N64System {
-  const system = new N64System(cartridge, sm64StartupFixture.entry, 512);
-  system.memory.ram.bytes.set(
-    cartridge.subarray(
-      sm64StartupFixture.cartridgeOffset,
-      sm64StartupFixture.cartridgeOffset + sm64StartupFixture.loadedBytes,
-    ),
-    sm64StartupFixture.entry & 0x1fffffff,
-  );
-  system.memory.write32(0x80000300, 0); // PAL television type.
-  system.memory.write32(0x80000308, sm64StartupFixture.romBase);
-  system.memory.write32(0x80000318, sm64StartupFixture.ramBytes);
-  return system;
+  return prepareN64Startup(cartridge, sm64BootFacts);
 }

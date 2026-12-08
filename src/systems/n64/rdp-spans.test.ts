@@ -46,12 +46,16 @@ test('prepared mux plans match scalar colors and first errors, including both fe
     words[117] = next();
     words[119] = next();
     const texel = Array.from({ length: 4 }, () => (next() % 8192) / 8 - 256) as RdpColor,
-      shade = Array.from({ length: 4 }, () => (next() % 8192) / 8 - 256) as RdpColor;
+      shade = Array.from({ length: 4 }, () => (next() % 8192) / 8 - 256) as RdpColor,
+      texel1 = Array.from({ length: 4 }, () => (next() % 8192) / 8 - 256) as RdpColor;
     for (const cycle of [0, 1]) {
       const prepared = new PreparedRdpCombiner(words, cycle, fail);
       prepared.sources.set(texel, 4);
       prepared.sources.set(shade, 12);
-      const expected = attempt(() => reference.combine(texel, shade, cycle));
+      prepared.sources.set(texel1, 23);
+      const noise = next() & 255;
+      prepared.sources[27] = noise;
+      const expected = attempt(() => reference.combine(texel, shade, cycle, () => texel1, noise));
       assert.deepEqual(
         attempt(() => [...prepared.evaluate()]),
         expected,
@@ -72,7 +76,7 @@ test('prepared mux plans match scalar colors and first errors, including both fe
     }
   }
   assert.ok(colors > 5000);
-  assert.ok(errors > 1000);
+  assert.ok(errors > 500);
 });
 
 test('prepared scanline writes preserve scalar framebuffer, hidden bits, depth, blending and failure boundaries', () => {
@@ -141,6 +145,8 @@ test('prepared scanline writes preserve scalar framebuffer, hidden bits, depth, 
       shiftS: k & 15,
       shiftT: (k >>> 4) & 15,
     });
+    // TEXEL1 samples the next tile: the same layout at another TMEM address.
+    Object.assign(texture.tiles[1]!, { ...tile, tmem: next() & 511 });
     span.y = k & 3;
     span.left = 2;
     span.right = 7;

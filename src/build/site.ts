@@ -7,7 +7,7 @@ import { repositoryRoot, siteDirectory, gameBuildDirectory } from '../paths.js';
 import { gameLearning } from './learn.js';
 import { titles, requiredReleaseGames, type TitleId } from '../titles.js';
 import { gameDelivery, requireReadyGames } from './delivery.js';
-import { gameSources } from '../game-library.js';
+import { deliveredOnSite, gameSources } from '../game-library.js';
 export interface CatalogGame {
   id: string;
   name: string;
@@ -50,7 +50,7 @@ export async function buildSite(
 ) {
   const directory = resolve(options.outputDirectory ?? siteDirectory);
   await mkdir(directory, { recursive: true });
-  const sources = await gameSources();
+  const sources = (await gameSources()).filter(({ recipe }) => deliveredOnSite(recipe));
   let oldFiles: Record<string, string> = {};
   try {
     oldFiles =

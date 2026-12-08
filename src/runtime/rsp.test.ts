@@ -190,9 +190,9 @@ async function fixture(words: number[], entry = 0) {
   };
 }
 
-test('RSP spans preflight words and stop before control, branches and potentially trapping packed loads', async () => {
+test('RSP spans preflight words and stop before control and branches', async () => {
   const local = immediate(9, 1, 1, 1);
-  for (const boundary of [0x40812000, 0x1000ffff, 13, vectorMemory(false, 6, 2, 1, 2, 0)]) {
+  for (const boundary of [0x40812000, 0x1000ffff, 13]) {
     const f = await fixture([local, local, local, local, boundary]);
     const before = f.machine.snapshot();
     const block = f.prepareLinear(f.machine, 64)!;
@@ -320,7 +320,7 @@ test('bounded RSP runs require the system guarantee for stable device reads and 
   assert.equal(reads.at(-1), 7);
 });
 
-test('bounded RSP runs check packed-memory alignment at the actual instruction boundary', async () => {
+test('bounded RSP runs batch aligned and unaligned packed transfers like single steps', async () => {
   for (const store of [false, true]) {
     for (const kind of [6, 7]) {
       const packed = vectorMemory(store, kind, 5, 1, 0, 0);
@@ -333,13 +333,12 @@ test('bounded RSP runs check packed-memory alignment at the actual instruction b
         }
         f.machine.vector.registers.fill(0x7f00);
       }
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 4; i++) {
         reference.step(reference.machine);
       }
-      assert.equal(batched.runLocal(batched.machine, 64), 3);
+      assert.equal(batched.runLocal(batched.machine, 64), 4);
       assert.deepEqual(batched.machine.snapshot(), reference.machine.snapshot());
       assert.deepEqual(batched.data, reference.data);
-      assert.throws(() => batched.step(batched.machine), /eight-byte-aligned DMEM address/);
     }
   }
 });
@@ -397,7 +396,7 @@ test('cached RSP entries retain word-specific barriers across machines and unkno
   assert.throws(() => program.step(a.machine), /not included in the static program/);
 });
 
-test('cached RSP entries reevaluate stable-read permission and packed alignment on each use', async () => {
+test('cached RSP entries reevaluate stable-read permission on each use, and run packed loads at any alignment', async () => {
   const status = 0x40022000,
     packed = vectorMemory(false, 6, 5, 1, 0, 0),
     f = await fixture([status, 13]);
@@ -415,9 +414,7 @@ test('cached RSP entries reevaluate stable-read permission and packed alignment 
   assert.equal(program.runLocal!(f.machine, 1), 1);
   f.machine.enter(0);
   f.machine.set(1, 0x101);
-  const stopped = f.machine.snapshot();
-  assert.equal(program.runLocal!(f.machine, 1), 0);
-  assert.deepEqual(f.machine.snapshot(), stopped);
+  assert.equal(program.runLocal!(f.machine, 1), 1);
 });
 
 test('RSP source labels distinguish IMEM offsets, SP controls, vector lanes and byte elements', () => {
@@ -769,8 +766,25 @@ test('RSP aligned packed vertex loads distinguish unsigned fixed-point colors fr
     [...f.machine.vector.registers.subarray(24, 32)],
     [0, 256, 32512, 32768, 65024, 65280, 16384, 49152],
   );
-  assert.throws(() => f.machine.vectorMemory('LUV', 1, 2, 1, 0), /eight-byte-aligned/);
-  assert.throws(() => f.machine.vectorMemory('LUV', 1, 2, 0, 2), /byte element zero/);
+  // Unaligned addresses and nonzero elements rotate within the aligned
+  // sixteen bytes (wrapping DMEM), by address low bits less the element.
+  f.data[0] = 9;
+  f.data.set([5, 7], 6);
+  f.machine.vectorMemory('LUV', 5, 2, 1, 0);
+  assert.deepEqual(
+    [...f.machine.vector.registers.subarray(40, 48)],
+    [1, 127, 128, 254, 255, 64, 192, 9].map((byte) => byte << 7),
+  );
+  f.machine.vectorMemory('LPV', 5, 2, 0, 2);
+  assert.deepEqual(
+    [...f.machine.vector.registers.subarray(40, 48)],
+    [5, 7, 0, 1, 127, 128, 254, 255].map((byte) => byte << 8),
+  );
+  // SPV from element 12: lanes 4-7 as bits 14:7, then lanes 0-3 high bytes.
+  f.machine.vectorMemory('SPV', 5, 4, 0x20, 12);
+  assert.deepEqual([...f.data.subarray(0x220, 0x228)], [254, 0, 252, 254, 5, 7, 0, 1]);
+  f.machine.vectorMemory('SUV', 5, 4, 0x30, 12);
+  assert.deepEqual([...f.data.subarray(0x230, 0x238)], [127, 128, 254, 255, 10, 14, 0, 2]);
   f.step(f.machine);
   f.step(f.machine);
   assert.deepEqual(

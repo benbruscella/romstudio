@@ -8,6 +8,10 @@ import type { RdpPlane, RdpTriangle } from './rdp-triangle.js';
  * the machine raises FullSync immediately while drawing happens elsewhere.
  * Texture loads carry a snapshot of the RDRAM bytes they read, taken at the
  * moment the task ran, so later CPU writes cannot change what is drawn.
+ * Bytes inside an image the RDP draws (a framebuffer or a render target, as
+ * DK64 uses for its effects) are not sent: only the worker's mirror holds
+ * what was drawn there, and the machine's RDRAM would overwrite it with stale
+ * bytes.
  */
 export interface RdpFrame {
   numbers: Float64Array;
@@ -25,6 +29,9 @@ export class RdpStreamSink implements RdpSink {
   private bytes = new Uint8Array(1 << 16);
   private byteCount = 0;
   private fullSync = false;
+  /** Drawn images: start address, bytes per row, rows (scissor bound). */
+  private readonly drawn: { address: number; row: number; rows: number }[] = [];
+  private current: { address: number; row: number; rows: number } | undefined;
 
   constructor(
     private readonly ram: Uint8Array,
@@ -41,6 +48,20 @@ export class RdpStreamSink implements RdpSink {
   }
 
   command(high: number, low: number, secondHigh: number, secondLow: number): void {
+    const opcode = (high >>> 24) & 63;
+    if (opcode === 0x3f) {
+      // SetColorImage: bytes per row from width and pixel size.
+      const address = low & 0xffffff,
+        row = (((high & 0x3ff) + 1) * (1 << ((high >>> 19) & 3))) / 2;
+      this.current = this.drawn.find((image) => image.address === address && image.row === row);
+      if (!this.current) {
+        this.current = { address, row, rows: 0 };
+        this.drawn.push(this.current);
+      }
+    } else if (opcode === 0x2d && this.current) {
+      // SetScissor: the lower edge bounds the rows drawn.
+      this.current.rows = Math.max(this.current.rows, Math.ceil((low & 0xfff) / 4));
+    }
     this.reserve(5);
     const n = this.numbers;
     n[this.count++] = command;
@@ -87,6 +108,20 @@ export class RdpStreamSink implements RdpSink {
   }
 
   load(address: number, bytes: number): void {
+    for (const image of this.drawn) {
+      const start = image.address,
+        end = start + image.row * image.rows;
+      if (address < end && address + bytes > start) {
+        // Send only the parts outside the drawn image.
+        if (address < start) {
+          this.load(address, start - address);
+        }
+        if (address + bytes > end) {
+          this.load(end, address + bytes - end);
+        }
+        return;
+      }
+    }
     if (this.byteCount + bytes > this.bytes.length) {
       const grown = new Uint8Array(Math.max(this.bytes.length * 2, this.byteCount + bytes));
       grown.set(this.bytes.subarray(0, this.byteCount));

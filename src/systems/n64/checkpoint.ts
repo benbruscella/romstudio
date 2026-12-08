@@ -1,4 +1,5 @@
 import type { N64System } from './system.js';
+import type { N64Hardware } from './hardware.js';
 
 export type N64Checkpoint = ReturnType<N64System['snapshot']>;
 
@@ -34,6 +35,8 @@ export interface N64Launch {
   state: N64Checkpoint;
   assets: { cartridge: string; rdram: string; signal: string };
   cartridgeSha256: string;
+  /** The cartridge's console facts from its recipe (hardware.ts). */
+  hardware: N64Hardware;
   width: number;
   height: number;
 }
