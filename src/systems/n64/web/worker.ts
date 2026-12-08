@@ -77,6 +77,7 @@ interface PendingDraw {
   ticks: number;
   busy: number;
   pixels?: Uint8Array;
+  width?: number;
   marks?: N64InputMark[];
 }
 // Tasks sent and not yet finished, oldest first; replies counted per worker
@@ -138,7 +139,13 @@ function reset(): void {
   if (assets.tier === 'play' && !desk) {
     enterPlayTier();
   }
-  send({ type: 'ready', pixels: player.pixels(), ramBytes: player.system.memory.ram.bytes.length });
+  send({
+    type: 'ready',
+    pixels: player.pixels(),
+    ramBytes: player.system.memory.ram.bytes.length,
+    width: player.system.memory.display.colorImage.width,
+    height: assets.launch.height,
+  });
 }
 /** Start (or return to) the play tier from the machine's current state. The
  * RDP worker receives a fresh copy of RDRAM and the display state. */
@@ -293,6 +300,7 @@ function startRdp(index: number): Worker {
     // Bands draw at once, so the slowest band is the task's drawing time.
     task.busy = Math.max(task.busy, data.busy);
     if (data.pixels && data.width) {
+      task.width = data.width;
       task.pixels ??= new Uint8Array(data.width * (assets?.launch.height ?? 0) * 4);
       task.pixels.set(data.pixels, (data.top ?? 0) * data.width * 4);
     }
@@ -330,7 +338,7 @@ function finishDrawn(): void {
     }
     if (task.pixels) {
       frameDrawn();
-      update(task.pixels, task.ticks);
+      update(task.pixels, task.ticks, task.width, assets?.launch.height);
     }
   }
   schedule();
@@ -345,13 +353,15 @@ function frameDrawn(): void {
   }
   previousFrame = now;
 }
-function update(pixels?: Uint8Array, frameTicks?: number): void {
+function update(pixels?: Uint8Array, frameTicks?: number, width?: number, height?: number): void {
   if (!player) {
     return;
   }
   send({
     type: 'update',
     ...(pixels ? { pixels } : {}),
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
     ...(frameTicks !== undefined ? { frameTicks } : {}),
     audio: player.takeAudio(),
     polls: player.controls.polls,
@@ -452,12 +462,14 @@ function pump(): void {
         });
       }
     }
-    let pixels: Uint8Array | undefined;
+    let pixels: Uint8Array | undefined, width: number | undefined, height: number | undefined;
     if (result.frame && !streaming) {
       pixels = player.pixels();
+      width = player.system.memory.display.colorImage.width;
+      height = assets?.launch.height;
       frameDrawn();
     }
-    update(pixels);
+    update(pixels, undefined, width, height);
     if (player.gap) {
       running = false;
     }

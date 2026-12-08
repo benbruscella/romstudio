@@ -13,6 +13,8 @@ import { buildNebulusWeb, defaultNebulusWebDirectory } from './games/c64/nebulus
 import { bootSm64 } from './games/n64/sm64/recovery/boot.js';
 import { buildSm64Web, packageSm64Web } from './games/n64/sm64/recovery/build.js';
 import { hasSm64Capture } from './games/n64/sm64/recovery/playback.js';
+import { buildDk64Web, packageDk64Web } from './games/n64/dk64/recovery/build.js';
+import { hasDk64Capture } from './games/n64/dk64/recovery/playback.js';
 
 /** Node-side composition root. Per-title launch/recovery belongs in its recipe
  * and adapter; the CLI uses the same build/serve flow for either title. */
@@ -66,6 +68,21 @@ export const titles = {
     mediaDirectory: join(repositoryRoot, 'roms/n64/sm64'),
     controls: 'Arrows: stick · Enter: Start · Space/Z: A · X: B · Shift: Z/R · IJKL: camera',
   },
+  'n64/dk64': {
+    system: 'n64',
+    id: 'dk64',
+    name: 'Donkey Kong 64 — USA',
+    /** Full original recovery, original/static verification and packaging. */
+    web: buildDk64Web,
+    /** Packaging from the saved recovery capture with the current code. */
+    package: packageDk64Web,
+    /** Build planning: whether packaging can reuse a saved capture. */
+    hasCapture: hasDk64Capture,
+    webDirectory: gameBuildDirectory('n64/dk64'),
+    defaultPort: 4180,
+    mediaDirectory: join(repositoryRoot, 'roms/n64/dk64'),
+    controls: 'Arrows: stick · Enter: Start · Space/Z: A · X: B · Shift: Z/R · IJKL: camera',
+  },
   'c64/lemmings': {
     system: 'c64',
     id: 'lemmings',
@@ -102,6 +119,7 @@ export const requiredReleaseGames = [
   'nes/smb',
   'nes/tetris',
   'n64/sm64',
+  'n64/dk64',
 ] as const;
 
 export function resolveTitleId(selection: string, system?: string): TitleId {

@@ -10,6 +10,7 @@ export interface GameRecipeSummary {
   system: string;
   mediaDirectory?: string;
   media: { name: string; sha256: string; role?: string }[];
+  cartridge?: { cic?: string };
   /** `local`: a study pinned and tested where its media is installed, but not
    * sealed into the CI media bundle or published with the site. Shipping it
    * is the owner's decision (docs/ROMS.md#local-studies). */

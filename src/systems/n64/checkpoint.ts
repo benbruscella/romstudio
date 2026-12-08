@@ -37,6 +37,9 @@ export interface N64Launch {
   cartridgeSha256: string;
   /** The cartridge's console facts from its recipe (hardware.ts). */
   hardware: N64Hardware;
+  /** Play tier: optional CPU clock ticks charged per instruction retired in a
+   * compiled block (defaults to 1). */
+  blockTicksPerInstruction?: number;
   width: number;
   height: number;
 }

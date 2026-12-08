@@ -11,7 +11,9 @@ interface Bundle {
   version: 1;
   files: { id: string; data: string }[];
 }
-const MAX_BUNDLE = 16777216;
+const MAX_FILE = 67108864;
+const MAX_BUNDLE = 67108864;
+const MAX_BUNDLE_JSON = 134217728;
 
 /** The bundle contains bytes, never extraction paths. Only current recipe IDs
  * select destinations, and all hashes are checked before writing any input. */
@@ -20,10 +22,10 @@ export function decodeMediaBundle(
   expected: readonly { id: string; sha256: string }[],
 ): Map<string, Uint8Array> {
   if (bytes.length > MAX_BUNDLE) {
-    throw new Diagnostic('MEDIA_BUNDLE_SIZE', 'Media bundle exceeds 16 MiB.');
+    throw new Diagnostic('MEDIA_BUNDLE_SIZE', 'Media bundle exceeds 64 MiB.');
   }
   const bundle = JSON.parse(
-    gunzipSync(bytes, { maxOutputLength: MAX_BUNDLE }).toString(),
+    gunzipSync(bytes, { maxOutputLength: MAX_BUNDLE_JSON }).toString(),
   ) as Bundle;
   if (
     bundle.version !== 1 ||
@@ -101,7 +103,7 @@ export function unsealBundle(sealed: Uint8Array, key: Uint8Array): Buffer {
 export async function createMediaBundle(): Promise<Buffer> {
   const files: Bundle['files'] = [];
   for (const medium of await pinnedMedia()) {
-    const bytes = await readBounded(medium.path, MAX_BUNDLE);
+    const bytes = await readBounded(medium.path, MAX_FILE);
     if (sha256(bytes) !== medium.sha256) {
       throw new Diagnostic('MEDIA_HASH', `SHA-256 mismatch: ${medium.name}.`);
     }
@@ -109,7 +111,7 @@ export async function createMediaBundle(): Promise<Buffer> {
   }
   const bundle = gzipSync(JSON.stringify({ version: 1, files }));
   if (bundle.length > MAX_BUNDLE) {
-    throw new Diagnostic('MEDIA_BUNDLE_SIZE', 'Media bundle exceeds 16 MiB.');
+    throw new Diagnostic('MEDIA_BUNDLE_SIZE', 'Media bundle exceeds 64 MiB.');
   }
   return bundle;
 }
@@ -151,7 +153,7 @@ export async function importMedia(bundlePath: string): Promise<number> {
       if (
         !stat.isFile() ||
         stat.isSymbolicLink() ||
-        sha256(await readBounded(medium.path, MAX_BUNDLE)) !== medium.sha256
+        sha256(await readBounded(medium.path, MAX_FILE)) !== medium.sha256
       ) {
         throw new Diagnostic(
           'MEDIA_DESTINATION',

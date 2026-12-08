@@ -107,7 +107,7 @@ export async function buildSite(
       }
       let bytes: Buffer;
       try {
-        bytes = await readBounded(join(mediaDirectory, medium.name), 16777216);
+        bytes = await readBounded(join(mediaDirectory, medium.name), 67108864);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
           throw error;
@@ -199,7 +199,7 @@ export async function buildSite(
           ) {
             throw new Diagnostic('SITE_FILE', 'Invalid game export path.');
           }
-          const bytes = await readBounded(path, 16777216);
+          const bytes = await readBounded(path, 67108864);
           if (sha256(bytes) !== hash) {
             throw new Diagnostic('SITE_HASH', `Changed game file: ${id}/${relative}.`);
           }

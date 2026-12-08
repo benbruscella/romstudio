@@ -1,7 +1,8 @@
-import { join, resolve, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { Diagnostic } from '../core.js';
 import { repositoryRoot } from '../paths.js';
 import { deliveredOnSite, gameSources } from '../game-library.js';
+import { n64ConsoleMedia } from '../systems/n64/console-media.js';
 
 export interface PinnedMedium {
   id: string;
@@ -16,9 +17,13 @@ export interface PinnedMedium {
 /** Source-owned identities, independent of whether a game's builder is ready. */
 export async function pinnedMedia(): Promise<PinnedMedium[]> {
   const result: PinnedMedium[] = [];
+  let needsN64BootImem = false;
   for (const { key, recipe } of await gameSources()) {
     if (!deliveredOnSite(recipe)) {
       continue;
+    }
+    if (recipe.system === 'n64' && recipe.cartridge?.cic === '6105') {
+      needsN64BootImem = true;
     }
     if (!recipe.mediaDirectory || !Array.isArray(recipe.media)) {
       throw new Diagnostic(
@@ -52,6 +57,20 @@ export async function pinnedMedia(): Promise<PinnedMedium[]> {
         path: join(root, medium.name),
       });
     }
+  }
+  if (needsN64BootImem) {
+    const bootImem = n64ConsoleMedia.bootImem,
+      name = basename(bootImem.path);
+    result.push({
+      id: 'n64/console/' + name,
+      game: 'n64/console',
+      title: 'Nintendo 64 PIF boot IMEM',
+      system: 'n64',
+      name,
+      role: 'console',
+      sha256: bootImem.sha256,
+      path: join(repositoryRoot, bootImem.path),
+    });
   }
   return result;
 }

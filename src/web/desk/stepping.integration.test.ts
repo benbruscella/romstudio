@@ -73,66 +73,68 @@ for (const key of ['nes/smb', 'nes/tetris', 'c64/lemmings', 'c64/nebulus', 'c64/
   });
 }
 
-test('n64/sm64: Desk ticks match ordinary reference-tier frames', async (context) => {
-  const directory = await packaged('n64/sm64');
-  if (!directory) {
-    context.skip('no built package');
-    return;
-  }
-  const launch = JSON.parse(
-    await readFile(join(directory, 'checkpoint.json'), 'utf8'),
-  ) as N64Launch;
-  const load = async (name: string) => new Uint8Array(await readFile(join(directory, name)));
-  const [rom, ram, signal] = await Promise.all([
-    load(launch.assets.cartridge),
-    load(launch.assets.rdram),
-    load(launch.assets.signal),
-  ]);
-  const cpu = (await import(
-    pathToFileURL(join(directory, 'game-code/program.js')).href
-  )) as Vr4300Program;
-  const rsp = (await import(
-    pathToFileURL(join(directory, 'game-code/rsp-play/program.js')).href
-  )) as RspProgram;
-  const create = () =>
-    new N64Player(
-      launch,
-      rom,
-      ram,
-      signal,
-      cpu.step,
-      rsp.step,
-      rsp.prepareLinear,
-      cpu.idleAddresses,
-      rsp.runLocal,
-    );
-  const ordinary = create(),
-    stepped = create();
-  const frames = 2;
-  const start = ordinary.system.memory.display.fullSyncs;
-  while (ordinary.system.memory.display.fullSyncs < start + frames && !ordinary.gap) {
-    ordinary.advance(1000);
-  }
-  let ticks = 0;
-  while (stepped.system.memory.display.fullSyncs < start + frames && !stepped.gap) {
-    stepped.tick();
-    if ((++ticks & 0xffff) === 0) {
-      clearN64Trace(stepped.system);
+for (const key of ['n64/sm64', 'n64/dk64']) {
+  test(`${key}: Desk ticks match ordinary reference-tier frames`, async (context) => {
+    const directory = await packaged(key);
+    if (!directory) {
+      context.skip('no built package');
+      return;
     }
-  }
-  clearN64Trace(stepped.system);
-  assert.equal(ordinary.gap, undefined, 'ordinary play must not reach a recovery gap');
-  assert.equal(stepped.gap, undefined);
-  assert.ok(ticks > 1000000, `stepped ${ticks} ticks`);
-  assert.ok(stepped.system.rsp.instructions > 0, 'the RSP ran during the stepped frames');
-  const a = ordinary.system,
-    b = stepped.system;
-  assert.equal(b.ticks, a.ticks, 'ticks at the FullSync boundary');
-  assert.equal(b.cpu.pc, a.cpu.pc);
-  assert.deepEqual([...b.cpu.registers], [...a.cpu.registers]);
-  assert.equal(b.rsp.pc, a.rsp.pc);
-  assert.deepEqual([...b.rsp.registers], [...a.rsp.registers]);
-  const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-  assert.equal(digest(b.memory.ram.bytes), digest(a.memory.ram.bytes), 'RDRAM');
-  assert.equal(digest(b.memory.signal.memory), digest(a.memory.signal.memory), 'RSP memories');
-});
+    const launch = JSON.parse(
+      await readFile(join(directory, 'checkpoint.json'), 'utf8'),
+    ) as N64Launch;
+    const load = async (name: string) => new Uint8Array(await readFile(join(directory, name)));
+    const [rom, ram, signal] = await Promise.all([
+      load(launch.assets.cartridge),
+      load(launch.assets.rdram),
+      load(launch.assets.signal),
+    ]);
+    const cpu = (await import(
+      pathToFileURL(join(directory, 'game-code/program.js')).href
+    )) as Vr4300Program;
+    const rsp = (await import(
+      pathToFileURL(join(directory, 'game-code/rsp-play/program.js')).href
+    )) as RspProgram;
+    const create = () =>
+      new N64Player(
+        launch,
+        rom,
+        ram,
+        signal,
+        cpu.step,
+        rsp.step,
+        rsp.prepareLinear,
+        cpu.idleAddresses,
+        rsp.runLocal,
+      );
+    const ordinary = create(),
+      stepped = create();
+    const frames = 2;
+    const start = ordinary.system.memory.display.fullSyncs;
+    while (ordinary.system.memory.display.fullSyncs < start + frames && !ordinary.gap) {
+      ordinary.advance(1000);
+    }
+    let ticks = 0;
+    while (stepped.system.memory.display.fullSyncs < start + frames && !stepped.gap) {
+      stepped.tick();
+      if ((++ticks & 0xffff) === 0) {
+        clearN64Trace(stepped.system);
+      }
+    }
+    clearN64Trace(stepped.system);
+    assert.equal(ordinary.gap, undefined, 'ordinary play must not reach a recovery gap');
+    assert.equal(stepped.gap, undefined);
+    assert.ok(ticks > 1000000, `stepped ${ticks} ticks`);
+    assert.ok(stepped.system.rsp.instructions > 0, 'the RSP ran during the stepped frames');
+    const a = ordinary.system,
+      b = stepped.system;
+    assert.equal(b.ticks, a.ticks, 'ticks at the FullSync boundary');
+    assert.equal(b.cpu.pc, a.cpu.pc);
+    assert.deepEqual([...b.cpu.registers], [...a.cpu.registers]);
+    assert.equal(b.rsp.pc, a.rsp.pc);
+    assert.deepEqual([...b.rsp.registers], [...a.rsp.registers]);
+    const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+    assert.equal(digest(b.memory.ram.bytes), digest(a.memory.ram.bytes), 'RDRAM');
+    assert.equal(digest(b.memory.signal.memory), digest(a.memory.signal.memory), 'RSP memories');
+  });
+}
