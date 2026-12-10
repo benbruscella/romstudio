@@ -1,4 +1,4 @@
-import { buildNesGame, type NesBuildOptions } from '../../../../analysis/nes.js';
+import { buildNesGame, type NesBuildOptions } from '../../../../build/nes-package.js';
 export const smbStudy = {
   id: 'smb',
   title: 'Super Mario Bros.',

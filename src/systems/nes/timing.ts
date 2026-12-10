@@ -1,2 +1,1 @@
-export const NES_PAL_CPU_HZ = 1662607;
-export const NES_PAL_FRAME_CYCLES = (341 * 312 * 5) / 16;
+export { NES_PAL_CPU_HZ, NES_PAL_FRAME_CYCLES } from './hardware.js';

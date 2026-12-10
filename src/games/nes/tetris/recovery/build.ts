@@ -1,4 +1,4 @@
-import { buildNesGame, type NesBuildOptions } from '../../../../analysis/nes.js';
+import { buildNesGame, type NesBuildOptions } from '../../../../build/nes-package.js';
 const start = [
   { frame: 0, buttons: 0 },
   ...[180, 360, 540, 720, 900].flatMap((frame) => [

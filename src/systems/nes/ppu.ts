@@ -1,6 +1,7 @@
 import type { NesCartridge } from './cartridge.js';
+import { nesTiming, type NesTimingSpec } from './hardware.js';
 
-// Digital preview colours. Composite decoding and PAL emphasis are unverified.
+// Digital preview colours. Composite decoding and PAL/NTSC emphasis are unverified.
 const COLOURS = [
   0x666666, 0x002a88, 0x1412a7, 0x3b00a4, 0x5c007e, 0x6e0040, 0x6c0600, 0x561d00, 0x333500,
   0x0b4800, 0x005200, 0x004f08, 0x00404d, 0x000000, 0x000000, 0x000000, 0xadadad, 0x155fd9,
@@ -12,14 +13,27 @@ const COLOURS = [
   0x000000,
 ];
 
-/** PPU address/scroll latches, PAL beam and tile/sprite composition. Pattern
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+const COLOURS_32 = Uint32Array.from(COLOURS, (rgb) => {
+  const r = rgb >>> 16,
+    g = (rgb >>> 8) & 255,
+    b = rgb & 255;
+  return LITTLE_ENDIAN
+    ? ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0
+    : ((r << 24) | (g << 16) | (b << 8) | 255) >>> 0;
+});
+
+/** PPU address/scroll latches, PAL/NTSC beam and tile/sprite composition. Pattern
  * bytes come from cartridge wiring; names/palettes/OAM are separate memories.
  * Fetches are grouped at pixel/tile boundaries rather than electrical phases. */
 export class NesPpu {
   readonly pixels = new Uint8Array(256 * 240 * 4);
+  private readonly pixels32 = new Uint32Array(this.pixels.buffer);
   readonly nametables = new Uint8Array(2048);
   readonly palette = new Uint8Array(32);
   readonly oam = new Uint8Array(256).fill(255);
+  readonly linesPerFrame: number;
+  readonly preRenderLine: number;
   ctrl = 0;
   mask = 0;
   status = 0;
@@ -41,7 +55,11 @@ export class NesPpu {
   constructor(
     readonly cartridge: NesCartridge,
     readonly captureDisplay = true,
-  ) {}
+    readonly timing: NesTimingSpec = nesTiming('pal-2a07'),
+  ) {
+    this.linesPerFrame = timing.linesPerFrame;
+    this.preRenderLine = timing.preRenderLine;
+  }
   private paletteOffset(address: number): number {
     let offset = address & 31;
     if ((offset & 19) === 16) {
@@ -153,119 +171,243 @@ export class NesPpu {
     this.v = (this.v & ~0x3e0) | (row << 5);
   }
   private prepareSprites(): void {
-    this.spriteColour.fill(0);
-    this.spriteBehind.fill(0);
-    this.spriteZero.fill(0);
-    const height = this.ctrl & 32 ? 16 : 8;
+    const spriteColour = this.spriteColour,
+      spriteBehind = this.spriteBehind,
+      spriteZero = this.spriteZero,
+      oam = this.oam,
+      line = this.line,
+      height = this.ctrl & 32 ? 16 : 8,
+      spriteTable = this.ctrl & 8 ? 4096 : 0,
+      cartridge = this.cartridge;
+    spriteColour.fill(0);
+    spriteBehind.fill(0);
+    spriteZero.fill(0);
     let count = 0;
     for (let sprite = 0; sprite < 64; sprite++) {
-      const at = sprite * 4,
-        top = this.oam[at]! + 1;
-      if (this.line < top || this.line >= top + height) {
+      const at = sprite << 2,
+        top = oam[at]! + 1;
+      if (line < top || line >= top + height) {
         continue;
       }
       if (++count > 8) {
         this.status |= 32;
         break;
       }
-      const tile = this.oam[at + 1]!,
-        attributes = this.oam[at + 2]!,
-        left = this.oam[at + 3]!;
-      let row = this.line - top;
+      const tile = oam[at + 1]!,
+        attributes = oam[at + 2]!,
+        left = oam[at + 3]!;
+      let row = line - top;
       if (attributes & 128) {
         row = height - 1 - row;
       }
       const address =
         height === 16
           ? (tile & 1) * 4096 + ((tile & 0xfe) + (row >>> 3)) * 16 + (row & 7)
-          : (this.ctrl & 8 ? 4096 : 0) + tile * 16 + row;
-      const low = this.cartridge.readChr(address),
-        high = this.cartridge.readChr(address + 8);
-      for (let column = 0; column < 8 && left + column < 256; column++) {
-        const bit = attributes & 64 ? column : 7 - column,
+          : spriteTable + tile * 16 + row;
+      const low = cartridge.readChr(address),
+        high = cartridge.readChr(address + 8),
+        flipX = (attributes & 64) !== 0,
+        palBase = 16 + ((attributes & 3) << 2),
+        behind = attributes & 32,
+        isZero = sprite === 0 ? 1 : 0;
+      const limit = left + 8 < 256 ? 8 : 256 - left;
+      for (let column = 0; column < limit; column++) {
+        const bit = flipX ? column : 7 - column,
           pattern = ((low >>> bit) & 1) | (((high >>> bit) & 1) << 1),
           x = left + column;
-        if (!pattern || this.spriteColour[x]) {
+        if (!pattern || spriteColour[x]) {
           continue;
         }
-        this.spriteColour[x] = 16 + (attributes & 3) * 4 + pattern;
-        this.spriteBehind[x] = attributes & 32;
-        this.spriteZero[x] = Number(sprite === 0);
+        spriteColour[x] = palBase + pattern;
+        spriteBehind[x] = behind;
+        spriteZero[x] = isZero;
       }
     }
   }
-  private pixel(x: number): void {
-    let background = 0;
-    if (this.mask & 8 && (x >= 8 || this.mask & 2)) {
-      // v has advanced past the two prefetched tiles at the left edge.
-      const sourceX =
-        ((this.lineBase & 31) * 8 + (this.lineBase & 0x400 ? 256 : 0) + 496 + this.fineX + x) & 511;
-      const column = (sourceX >>> 3) & 31,
-        row = (this.lineBase >>> 5) & 31,
-        table = (sourceX >= 256 ? 0x400 : 0) | (this.lineBase & 0x800);
-      const tile = this.readMemory(0x2000 | table | (row << 5) | column);
-      const attributes = this.readMemory(0x23c0 | table | ((row >>> 2) << 3) | (column >>> 2));
-      const shift = ((row & 2) << 1) | (column & 2);
-      const address = (this.ctrl & 16 ? 4096 : 0) + tile * 16 + ((this.lineBase >>> 12) & 7),
-        bit = 7 - (sourceX & 7);
-      const pattern =
-        ((this.cartridge.readChr(address) >>> bit) & 1) |
-        (((this.cartridge.readChr(address + 8) >>> bit) & 1) << 1);
-      if (pattern) {
-        background = ((attributes >>> shift) & 3) * 4 + pattern;
+  private renderVisibleSpan(startDot: number, endDot: number): void {
+    const mask = this.mask,
+      render = (mask & 24) !== 0,
+      bgOn = (mask & 8) !== 0,
+      bgLeft = (mask & 2) !== 0,
+      sprOn = (mask & 16) !== 0,
+      sprLeft = (mask & 4) !== 0,
+      capture = this.captureDisplay,
+      grayMask = mask & 1 ? 0x30 : 0x3f,
+      lineBase = this.lineBase,
+      fineY = (lineBase >>> 12) & 7,
+      row = (lineBase >>> 5) & 31,
+      rowShift = row << 5,
+      attrRowBase = 0x3c0 + ((row >>> 2) << 3),
+      rowAttrBit = (row & 2) << 1,
+      baseNt = (lineBase >>> 10) & 2,
+      scrollXBase = ((lineBase & 31) << 3) + (lineBase & 0x400 ? 256 : 0) + 496 + this.fineX,
+      nametables = this.nametables,
+      ntBase = this.cartridge.ntBase,
+      chr = this.cartridge.chr,
+      chrBase = this.ctrl & 16 ? this.cartridge.chrBase1 : this.cartridge.chrBase0,
+      palette = this.palette,
+      pixels32 = this.pixels32,
+      rowPixelBase = this.line << 8,
+      spriteColour = this.spriteColour,
+      spriteBehind = this.spriteBehind,
+      spriteZero = this.spriteZero;
+    let lastTileKey = -1,
+      tileLow = 0,
+      tileHigh = 0,
+      tileAttr = 0;
+    for (let d = startDot; d <= endDot; d++) {
+      const x = d - 1;
+      let background = 0;
+      if (bgOn && (x >= 8 || bgLeft)) {
+        const sourceX = (scrollXBase + x) & 511,
+          tileKey = sourceX >>> 3;
+        if (tileKey !== lastTileKey) {
+          lastTileKey = tileKey;
+          const column = tileKey & 31,
+            ntOffset = ntBase[(tileKey >>> 5) | baseNt]!,
+            tile = nametables[ntOffset + rowShift + column]!,
+            attributes = nametables[ntOffset + attrRowBase + (column >>> 2)]!,
+            shift = rowAttrBit | (column & 2),
+            chrOffset = chrBase + (tile << 4) + fineY;
+          tileAttr = ((attributes >>> shift) & 3) << 2;
+          tileLow = chr[chrOffset]!;
+          tileHigh = chr[chrOffset + 8]!;
+        }
+        const bit = 7 - (sourceX & 7),
+          pattern = ((tileLow >>> bit) & 1) | (((tileHigh >>> bit) & 1) << 1);
+        if (pattern) {
+          background = tileAttr + pattern;
+        }
+      }
+      const sprite = sprOn && (x >= 8 || sprLeft) ? spriteColour[x]! : 0;
+      if (sprite && background && spriteZero[x] && x !== 255) {
+        this.status |= 64;
+      }
+      if (capture) {
+        const index = sprite && (!background || !spriteBehind[x]) ? sprite : background;
+        pixels32[rowPixelBase + x] = COLOURS_32[palette[index]! & grayMask]!;
+      }
+      if (render) {
+        if ((d & 7) === 0) {
+          this.incrementX();
+        }
+        if (d === 256) {
+          this.incrementY();
+        }
       }
     }
-    const sprite = this.mask & 16 && (x >= 8 || this.mask & 4) ? this.spriteColour[x]! : 0;
-    if (sprite && background && this.spriteZero[x] && x !== 255) {
-      this.status |= 64;
-    }
-    const index = sprite && (!background || !this.spriteBehind[x]) ? sprite : background;
-    if (!this.captureDisplay) {
-      return;
-    }
-    let colour = this.readMemory(0x3f00 + index);
-    if (this.mask & 1) {
-      colour &= 0x30;
-    }
-    const rgb = COLOURS[colour]!,
-      at = (this.line * 256 + x) * 4;
-    this.pixels[at] = rgb >>> 16;
-    this.pixels[at + 1] = (rgb >>> 8) & 255;
-    this.pixels[at + 2] = rgb & 255;
-    this.pixels[at + 3] = 255;
   }
   tick(dots: number): void {
-    for (let n = 0; n < dots; n++) {
+    let remaining = dots;
+    const preRender = this.preRenderLine,
+      linesPerFrame = this.linesPerFrame;
+    while (remaining > 0) {
+      const line = this.line;
+      // Visible scanlines 0..239.
+      if (line < 240) {
+        if (this.dot < 256) {
+          const startDot = this.dot + 1,
+            endDot = Math.min(256, this.dot + remaining);
+          if (startDot === 1) {
+            this.lineBase = this.v;
+            this.prepareSprites();
+          }
+          this.renderVisibleSpan(startDot, endDot);
+          this.dot = endDot;
+          remaining -= endDot - startDot + 1;
+          continue;
+        }
+        // Horizontal blank dots 257..340 on visible lines.
+        if (this.dot < 340) {
+          if (!(this.mask & 24)) {
+            const skip = Math.min(remaining, 340 - this.dot);
+            this.dot += skip;
+            remaining -= skip;
+            continue;
+          }
+          const next = this.dot < 257 ? 257 : this.dot < 328 ? 328 : this.dot < 336 ? 336 : 340;
+          const advance = Math.min(remaining, next - this.dot);
+          this.dot += advance;
+          remaining -= advance;
+          if (this.dot === 257) {
+            this.v = (this.v & ~0x41f) | (this.t & 0x41f);
+          } else if (this.dot === 328 || this.dot === 336) {
+            this.incrementX();
+          }
+          continue;
+        }
+        // Wrap dot 340 -> next line dot 0.
+        this.dot = 0;
+        this.line = line + 1;
+        remaining--;
+        continue;
+      }
+      // Post-render line 240: completely idle.
+      if (line === 240) {
+        const total = this.dot + remaining;
+        if (total >= 341) {
+          remaining -= 341 - this.dot;
+          this.dot = 0;
+          this.line = 241;
+          continue;
+        }
+        this.dot = total;
+        return;
+      }
+      // VBlank start line 241: NMI flag at dot 1, idle afterwards.
+      if (line === 241) {
+        if (this.dot === 0) {
+          this.dot = 1;
+          remaining--;
+          this.status |= 128;
+          if (this.ctrl & 128) {
+            this.nmiPending = true;
+          }
+          continue;
+        }
+        const total = this.dot + remaining;
+        if (total >= 341) {
+          remaining -= 341 - this.dot;
+          this.dot = 0;
+          this.line = 242;
+          continue;
+        }
+        this.dot = total;
+        return;
+      }
+      // Idle VBlank lines 242..(preRender - 1).
+      if (line < preRender) {
+        const total = this.dot + remaining,
+          wholeLines = Math.min(preRender - line, (total / 341) | 0);
+        if (wholeLines > 0) {
+          remaining -= wholeLines * 341 - this.dot;
+          this.line = line + wholeLines;
+          this.dot = 0;
+          continue;
+        }
+        this.dot = total;
+        return;
+      }
+      // Pre-render line (311 PAL / 261 NTSC): step dot-by-dot.
       if (++this.dot === 341) {
         this.dot = 0;
-        if (++this.line === 312) {
+        if (++this.line === linesPerFrame) {
           this.line = 0;
           this.frames++;
         }
       }
-      if (this.line === 241 && this.dot === 1) {
-        this.status |= 128;
-        if (this.ctrl & 128) {
-          this.nmiPending = true;
-        }
+      remaining--;
+      if (this.line !== preRender) {
+        continue;
       }
-      if (this.line === 311 && this.dot === 1) {
+      if (this.dot === 1) {
         this.status &= 31;
       }
-      const render = !!(this.mask & 24),
-        drawingLine = this.line < 240 || this.line === 311;
-      if (this.line < 240 && this.dot === 1) {
-        this.lineBase = this.v;
-        this.prepareSprites();
-      }
-      if (this.line < 240 && this.dot >= 1 && this.dot <= 256) {
-        this.pixel(this.dot - 1);
-      }
-      if (!render || !drawingLine) {
+      if (!(this.mask & 24)) {
         continue;
       }
       if (
-        (this.dot >= 8 && this.dot <= 256 && this.dot % 8 === 0) ||
+        (this.dot >= 8 && this.dot <= 256 && (this.dot & 7) === 0) ||
         this.dot === 328 ||
         this.dot === 336
       ) {
@@ -277,7 +419,7 @@ export class NesPpu {
       if (this.dot === 257) {
         this.v = (this.v & ~0x41f) | (this.t & 0x41f);
       }
-      if (this.line === 311 && this.dot >= 280 && this.dot <= 304) {
+      if (this.dot >= 280 && this.dot <= 304) {
         this.v = (this.v & ~0x7be0) | (this.t & 0x7be0);
       }
     }

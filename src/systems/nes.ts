@@ -50,6 +50,7 @@ export const nesBrowserPackage = {
   width: 256,
   height: 240,
   modules: [
+    'systems/nes/hardware.js',
     'systems/nes/cartridge.js',
     'systems/nes/ppu.js',
     'systems/nes/timing.js',

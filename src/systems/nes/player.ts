@@ -1,7 +1,7 @@
 import { Diagnostic } from '../../contracts.js';
 import { Machine } from '../../runtime/mos6502.js';
 import { FrameClock, type RecoveryGap } from '../../runtime/frame.js';
-import { NesSystemBus, NES_PAL_FRAME_CYCLES, type NesLaunch } from './system.js';
+import { NesSystemBus, type NesLaunch } from './system.js';
 import { NesAudio } from './apu-audio.js';
 
 export interface NesControls {
@@ -57,7 +57,7 @@ export class NesPlayer {
   /** ROM Desk: continue the current frame, pausing before the boundary
    * service or instruction for which `stop` returns true. */
   runFrame(stop?: (machine: Machine) => boolean): boolean {
-    return this.clock.advance(this, NES_PAL_FRAME_CYCLES, undefined, stop);
+    return this.clock.advance(this, this.bus.timing.frameCycles, undefined, stop);
   }
   /** Side-effect-free CPU read; device registers are not read. */
   peek(address: number): number | undefined {
