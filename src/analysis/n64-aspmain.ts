@@ -1,7 +1,7 @@
-import { AspMainTasks } from '../../../../systems/n64/aspmain.js';
-import { sm64Hardware } from './fixture.js';
-import { N64System } from '../../../../systems/n64/system.js';
-import { RspRecovery } from '../../../../transpiler/rsp-recovery.js';
+import { AspMainTasks } from '../systems/n64/aspmain.js';
+import { syntheticN64Hardware, type N64Hardware } from '../systems/n64/hardware.js';
+import { N64System } from '../systems/n64/system.js';
+import { RspRecovery } from '../transpiler/rsp-recovery.js';
 
 /**
  * Build-time differential check for the play tier's audio microcode
@@ -12,9 +12,6 @@ import { RspRecovery } from '../../../../transpiler/rsp-recovery.js';
  * DMEM byte and the final VCO must match, or the implementation must decline
  * the task and leave both memories untouched.
  */
-
-/** Where the cartridge stores the EU audio microcode (canonical byte order). */
-export const sm64AudioMicrocode = { text: 0xb7f10, data: 0xc7390, dataBytes: 0x2c0 } as const;
 
 const TEXT = 0x100000,
   DATA = 0x101000,
@@ -61,8 +58,9 @@ export function compareAudioTask(
   data: Uint8Array,
   recovery: RspRecovery,
   item: AudioTaskCase,
+  hardware: N64Hardware = syntheticN64Hardware,
 ): AudioTaskComparison {
-  const ram = new Uint8Array(4194304);
+  const ram = new Uint8Array(hardware.ramBytes);
   ram.set(text.subarray(0, 0x1000), TEXT);
   ram.set(data, DATA);
   const list = new DataView(ram.buffer);
@@ -80,7 +78,7 @@ export function compareAudioTask(
     .forEach((word, i) => task.setUint32(0xfc0 + i * 4, word >>> 0, false));
 
   // Original: the boot loader's copies, then IMEM $080 with $at = $FC0.
-  const system = new N64System(new Uint8Array(0), 0, sm64Hardware),
+  const system = new N64System(new Uint8Array(0), 0, hardware),
     signal = system.memory.signal;
   system.memory.ram.bytes.set(ram);
   signal.memory.set(dmem);

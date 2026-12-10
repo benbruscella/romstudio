@@ -12,7 +12,40 @@ export interface HighLevelTask {
   complete(): void;
 }
 
-export type Vr4300Block = (cpu: Vr4300Machine, words: Int32Array, ram: DataView) => number;
+export type Vr4300Block = (
+  cpu: Vr4300Machine,
+  words: Int32Array,
+  ram: DataView,
+  ramWords: Int32Array,
+) => number;
+
+/** Two-level 4 KiB page table of compiled KSEG0/KSEG1 RDRAM blocks, avoiding
+ * Map hashing in the hot block dispatch loop. */
+type BlockPageTable = ((Vr4300Block | undefined)[] | undefined)[];
+
+function buildBlockTable(
+  blocks: ReadonlyMap<number, Vr4300Block>,
+  ramBytes: number,
+): BlockPageTable {
+  const table: BlockPageTable = new Array(ramBytes >>> 12);
+  for (const [address, block] of blocks) {
+    if (address < 0x80000000 || address >= 0xc0000000 || (address & 3) !== 0) {
+      continue;
+    }
+    const physical = address & 0x1fffffff;
+    if (physical >= ramBytes) {
+      continue;
+    }
+    const pageIndex = physical >>> 12;
+    let page = table[pageIndex];
+    if (!page) {
+      page = new Array<Vr4300Block | undefined>(1024);
+      table[pageIndex] = page;
+    }
+    page[(physical >>> 2) & 1023] = block;
+  }
+  return table;
+}
 
 /** Functional N64 bring-up machine. One executed instruction advances one
  * clock tick. This deliberately does not claim cache/pipeline or DMA timing. */
@@ -21,6 +54,9 @@ export class N64System {
   readonly cpu: Vr4300Machine;
   readonly rsp: RspMachine;
   private readonly idleWords: DataView;
+  private readonly ramInt32: Int32Array;
+  private blockTableSource: ReadonlyMap<number, Vr4300Block> | undefined;
+  private blockTable: BlockPageTable | undefined;
   private signalStep: ((machine: RspMachine) => void) | undefined;
   private signalLinear: RspProgram['prepareLinear'];
   private signalLocal: RspProgram['runLocal'];
@@ -75,6 +111,11 @@ export class N64System {
       this.memory.ram.bytes.buffer,
       this.memory.ram.bytes.byteOffset,
       this.memory.ram.bytes.byteLength,
+    );
+    this.ramInt32 = new Int32Array(
+      this.memory.ram.bytes.buffer,
+      this.memory.ram.bytes.byteOffset,
+      this.memory.ram.bytes.byteLength >>> 2,
     );
     this.cpu = new Vr4300Machine(this.memory, entry, true);
     this.cpu.guestExceptions = true;
@@ -234,6 +275,14 @@ export class N64System {
     this.advanceClock();
   }
 
+  private blocksTableFor(blocks: ReadonlyMap<number, Vr4300Block>): BlockPageTable {
+    if (this.blockTableSource !== blocks) {
+      this.blockTableSource = blocks;
+      this.blockTable = buildBlockTable(blocks, this.memory.ram.bytes.length);
+    }
+    return this.blockTable!;
+  }
+
   /** Play tier: run one compiled CPU block, then account its time. Devices
    * see the elapsed time at the block's end or at their next MMIO access, and
    * a running RSP catches up afterwards at its 2:3 clock ratio. The processors
@@ -243,21 +292,37 @@ export class N64System {
    * block boundaries. Returns false when the ordinary step must run instead. */
   runBlock(blocks: ReadonlyMap<number, Vr4300Block>, words: Int32Array, ram: DataView): boolean {
     const cpu = this.cpu,
-      asserted = this.memory.interrupts.asserted;
+      interrupts = this.memory.interrupts,
+      controlRegs = cpu.control.registers;
     if (this.pendingSignalInstruction || !cpu.canEnterBlock()) {
       return false;
     }
     let entered = 0;
-    if (cpu.checkInterrupts(asserted)) {
+    const asserted = interrupts.asserted,
+      cause = asserted ? controlRegs[13]! | 0x400 : controlRegs[13]! & ~0x400;
+    controlRegs[13] = cause;
+    const st = controlRegs[12]!;
+    if ((st & 7) === 1 && (cause & st & 0xff00) !== 0 && cpu.checkInterrupts(asserted)) {
       // The handler's first block retires in the same tick as the entry.
       this.interruptEntries++;
       entered = 1;
     }
-    const block = blocks.get(cpu.pc);
+    const table = this.blocksTableFor(blocks),
+      pc = cpu.pc,
+      ramBytes = this.memory.ram.bytes.length;
+    let block: Vr4300Block | undefined;
+    if (pc >= 0x80000000 && pc < 0xc0000000 && (pc & 3) === 0) {
+      const phys = pc & 0x1fffffff;
+      if (phys < ramBytes) {
+        block = table[phys >>> 12]?.[(phys >>> 2) & 1023];
+      }
+    } else {
+      block = blocks.get(pc);
+    }
     let ticks = 0;
     if (block) {
       try {
-        ticks = block(cpu, words, ram);
+        ticks = block(cpu, words, ram, this.ramInt32);
       } catch (error) {
         if (!(error instanceof Vr4300Exception)) {
           throw error;
@@ -281,12 +346,36 @@ export class N64System {
     }
     this.ticks += ticks;
     this.advanceDevices(ticks);
+    this.catchUpSignal(ticks);
+    return true;
+  }
+
+  /** Catch the RSP up by `ticks` CPU ticks at its 2:3 clock ratio, batching
+   * pure register/DMEM/branch instructions through `signalLocal` when active. */
+  private catchUpSignal(ticks: number): void {
     let phase = this.signalPhase + 2 * ticks;
+    const signal = this.memory.signal;
+    if ((signal.status & 1) !== 0 || !this.signalStep || this.highLevelTask) {
+      this.signalPhase = phase % 3;
+      return;
+    }
     while (phase >= 3) {
-      if ((this.memory.signal.status & 1) !== 0 || !this.signalStep || this.highLevelTask) {
-        // A halted RSP retires nothing: only the phase carries forward.
+      if ((signal.status & 1) !== 0 || this.highLevelTask) {
         phase %= 3;
         break;
+      }
+      if (this.signalLocal) {
+        const steps = (phase / 3) | 0;
+        if (steps >= 2) {
+          const ran = this.signalLocal(this.rsp, steps, false, false);
+          if (ran > 0) {
+            phase -= ran * 3;
+            signal.pc = this.rsp.pc;
+            this.executionStats.rspRuns++;
+            this.executionStats.rspRunInstructions += ran;
+            continue;
+          }
+        }
       }
       phase -= 3;
       this.pendingSignalInstruction = true;
@@ -294,7 +383,6 @@ export class N64System {
       this.completeSignalInstruction();
     }
     this.signalPhase = phase;
-    return true;
   }
 
   /** Play tier: run consecutive compiled blocks without returning to the
@@ -310,20 +398,91 @@ export class N64System {
     idle: ReadonlySet<number> | undefined,
     maxTicks: number,
   ): boolean {
-    const start = this.ticks,
-      sync = this.memory.display.fullSyncs;
-    if (!this.runBlock(blocks, words, ram)) {
-      return false;
+    const cpu = this.cpu,
+      control = cpu.control,
+      controlRegs = control.registers,
+      interrupts = this.memory.interrupts,
+      signal = this.memory.signal,
+      display = this.memory.display,
+      ramBytes = this.memory.ram.bytes.length,
+      ramInt32 = this.ramInt32,
+      table = this.blocksTableFor(blocks),
+      scale = this.blockTicksPerInstruction,
+      batch = this.batchDevices,
+      stats = this.executionStats,
+      start = this.ticks,
+      sync = display.fullSyncs;
+    let ranAny = false;
+    while (!this.pendingSignalInstruction) {
+      if (ranAny) {
+        if (this.ticks - start >= maxTicks || display.fullSyncs !== sync || idle?.has(cpu.pc)) {
+          break;
+        }
+      } else if (!cpu.canEnterBlock()) {
+        break;
+      }
+      const st0 = controlRegs[12]!;
+      if ((st0 & 6) === 0 && (st0 & 0x18) !== 0) {
+        break;
+      }
+      let entered = 0;
+      const asserted = interrupts.asserted,
+        cause = asserted ? controlRegs[13]! | 0x400 : controlRegs[13]! & ~0x400;
+      controlRegs[13] = cause;
+      if ((st0 & 7) === 1 && (cause & st0 & 0xff00) !== 0 && cpu.checkInterrupts(asserted)) {
+        this.interruptEntries++;
+        entered = 1;
+      }
+      const pc = cpu.pc;
+      let block: Vr4300Block | undefined;
+      if (pc >= 0x80000000 && pc < 0xc0000000 && (pc & 3) === 0) {
+        const phys = pc & 0x1fffffff;
+        if (phys < ramBytes) {
+          block = table[phys >>> 12]?.[(phys >>> 2) & 1023];
+        }
+      } else {
+        block = blocks.get(pc);
+      }
+      let ticks = 0;
+      if (block) {
+        try {
+          ticks = block(cpu, words, ram, ramInt32);
+        } catch (error) {
+          if (!(error instanceof Vr4300Exception)) {
+            throw error;
+          }
+          this.synchronousExceptions++;
+          ticks = cpu.blockTicks;
+        }
+      }
+      if (!ticks) {
+        if (!entered) {
+          break;
+        }
+        ticks = 1;
+      } else {
+        stats.blocks++;
+        stats.blockInstructions += ticks;
+        if (scale !== 1) {
+          ticks = Math.max(1, Math.round(ticks * scale));
+        }
+      }
+      this.ticks += ticks;
+      if (batch && this.deviceDeadline > ticks && !this.highLevelTask) {
+        control.advance(ticks);
+        this.deviceTicks += ticks;
+        this.deviceDeadline -= ticks;
+      } else {
+        this.advanceDevices(ticks);
+      }
+      if ((signal.status & 1) !== 0 || !this.signalStep || this.highLevelTask) {
+        this.signalPhase = (this.signalPhase + 2 * ticks) % 3;
+      } else {
+        this.catchUpSignal(ticks);
+      }
+      ranAny = true;
     }
-    while (
-      this.ticks - start < maxTicks &&
-      this.memory.display.fullSyncs === sync &&
-      !idle?.has(this.cpu.pc) &&
-      this.runBlock(blocks, words, ram)
-    ) {
-      // Each iteration is one block boundary.
-    }
-    return true;
+    return ranAny;
   }
 
   /** Coalesce the guarded CPU wait loop only until the next observable

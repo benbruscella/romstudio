@@ -8,7 +8,7 @@ import { AspMainTasks, aspMainMicrocode } from './aspmain.js';
  * RESAMPLE filter table whose 64 phases all select the newest tap with gain
  * $7FFF. Expected values are computed by hand from the documented vector
  * arithmetic; the real microcode is compared separately by the SM64
- * recovery check (games/n64/sm64/recovery/audio-play.ts).
+ * recovery check (analysis/n64-aspmain.ts).
  */
 const handlers = [
   0x1118, 0x1470, 0x11dc, 0x1b38, 0x1214, 0x187c, 0x1254, 0x12d0, 0x12ec, 0x1328, 0x140c, 0x1294,

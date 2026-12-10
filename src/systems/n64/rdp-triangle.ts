@@ -21,9 +21,9 @@ export interface RdpTriangle {
   dxh: number;
   dxm: number;
   dxl: number;
-  shade?: RdpPlane;
-  texture?: RdpPlane;
-  depth?: RdpPlane;
+  shade?: RdpPlane | undefined;
+  texture?: RdpPlane | undefined;
+  depth?: RdpPlane | undefined;
 }
 
 export function decodeRdpTriangle(words: readonly number[]): RdpTriangle {

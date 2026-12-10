@@ -17,6 +17,8 @@ export class PreparedRdpCombiner {
   readonly sources = new Float64Array(28);
   /** Some evaluated input reads TEXEL1, so callers sample tile + 1. */
   usesTexel1 = false;
+  /** Some evaluated input reads NOISE, so callers compute rdpNoise(x, y). */
+  usesNoise = false;
   readonly output = new Uint8Array(4);
   /** One-cycle RGB pass-through, with every evaluated selector supported.
    * Alpha still follows its independent equation. */
@@ -84,6 +86,7 @@ export class PreparedRdpCombiner {
           return 22;
         }
         if (slot === 'a' && selector === 7) {
+          this.usesNoise = true;
           return 27;
         }
       }
@@ -163,22 +166,32 @@ export class PreparedRdpCombiner {
     }
     const s = this.sources,
       eq = this.equations,
+      mul = this.multiply,
       out = this.output;
     s[0] = s[1] = s[2] = s[3] = 0;
     for (let cycle = this.first; cycle < 8; cycle += 4) {
-      for (let component = 0; component < 4; component++) {
-        const i = cycle + component,
-          p = i * 4;
-        const value = this.multiply[i]
-          ? ((s[eq[p]!]! - s[eq[p + 1]!]!) * s[eq[p + 2]!]!) / 256 + s[eq[p + 3]!]! + 0.5
-          : s[eq[p + 3]!]!;
-        out[component] = Math.max(0, Math.min(255, Math.floor(value)));
-      }
+      const p0 = cycle * 4;
+      const v0 = mul[cycle]
+        ? ((s[eq[p0]!]! - s[eq[p0 + 1]!]!) * s[eq[p0 + 2]!]!) / 256 + s[eq[p0 + 3]!]! + 0.5
+        : s[eq[p0 + 3]!]!;
+      const v1 = mul[cycle + 1]
+        ? ((s[eq[p0 + 4]!]! - s[eq[p0 + 5]!]!) * s[eq[p0 + 6]!]!) / 256 + s[eq[p0 + 7]!]! + 0.5
+        : s[eq[p0 + 7]!]!;
+      const v2 = mul[cycle + 2]
+        ? ((s[eq[p0 + 8]!]! - s[eq[p0 + 9]!]!) * s[eq[p0 + 10]!]!) / 256 + s[eq[p0 + 11]!]! + 0.5
+        : s[eq[p0 + 11]!]!;
+      const v3 = mul[cycle + 3]
+        ? ((s[eq[p0 + 12]!]! - s[eq[p0 + 13]!]!) * s[eq[p0 + 14]!]!) / 256 + s[eq[p0 + 15]!]! + 0.5
+        : s[eq[p0 + 15]!]!;
       // RGB and alpha in one cycle read the same previous combined value.
-      s[0] = out[0]!;
-      s[1] = out[1]!;
-      s[2] = out[2]!;
-      s[3] = out[3]!;
+      const c0 = v0 <= 0 ? 0 : v0 >= 255 ? 255 : v0 | 0,
+        c1 = v1 <= 0 ? 0 : v1 >= 255 ? 255 : v1 | 0,
+        c2 = v2 <= 0 ? 0 : v2 >= 255 ? 255 : v2 | 0,
+        c3 = v3 <= 0 ? 0 : v3 >= 255 ? 255 : v3 | 0;
+      out[0] = s[0] = c0;
+      out[1] = s[1] = c1;
+      out[2] = s[2] = c2;
+      out[3] = s[3] = c3;
     }
     return out;
   }

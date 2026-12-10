@@ -105,6 +105,18 @@ export interface N64WebTitle {
   actions: readonly { code: string; label: string }[];
   help: readonly string[];
 }
+/** Standard N64 controller action buttons shared across cartridge title pages. */
+export const n64StandardActions: readonly { code: string; label: string }[] = [
+  { code: 'Enter', label: 'Enter · Start' },
+  { code: 'Space', label: 'Space · A' },
+  { code: 'KeyX', label: 'X · B' },
+  { code: 'ShiftLeft', label: 'Left Shift · Z' },
+  { code: 'ShiftRight', label: 'Right Shift · R' },
+  { code: 'KeyI', label: 'I · C↑' },
+  { code: 'KeyJ', label: 'J · C←' },
+  { code: 'KeyK', label: 'K · C↓' },
+  { code: 'KeyL', label: 'L · C→' },
+];
 /** Frame timing from the machine worker. `produced`: the guest finished a
  * frame (VI FullSync). `drawn`: a finished picture became available. `busy`:
  * milliseconds spent running the machine since the previous report. */

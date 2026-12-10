@@ -270,3 +270,71 @@ test('compares accept denormal operands while arithmetic on them traps', () => {
   assert.throws(() => fpu.execute('ADD.S', 2, 0, 16));
   assert.equal((fpu.control >>> 12) & 63, 0x20, 'unimplemented operation');
 });
+
+test('direct single-precision FPU methods (including DIV.S) match exact reference', () => {
+  let status = 0x20000000;
+  const fail = (detail = 'unavailable'): never => {
+    throw Error(detail);
+  };
+  const fast = new Vr4300Fpu(
+      () => status,
+      () => fail(),
+      fail,
+      fail,
+    ),
+    exact = new Vr4300Fpu(
+      () => status,
+      () => fail(),
+      fail,
+      fail,
+      { nativeSingle: false },
+    );
+  let seed = 0x12345678;
+  const next = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0), seed);
+  const edges = [
+    0x00000000, 0x80000000, 0x3f800000, 0xbf800000, 0x40400000, 0x40e00000, 0x00800000, 0x7f7fffff,
+    0x00000001, 0x3f000001, 0x4b000000, 0xcf000000,
+  ];
+  const ops: [string, (fpu: Vr4300Fpu, d: number, a: number, b: number) => void][] = [
+    ['ADD.S', (f, d, a, b) => f.addS(d, a, b)],
+    ['SUB.S', (f, d, a, b) => f.subS(d, a, b)],
+    ['MUL.S', (f, d, a, b) => f.mulS(d, a, b)],
+    ['DIV.S', (f, d, a, b) => f.divS(d, a, b)],
+    ['MOV.S', (f, d, a) => f.movS(d, a)],
+    ['ABS.S', (f, d, a) => f.absS(d, a)],
+    ['NEG.S', (f, d, a) => f.negS(d, a)],
+    ['CVT.S.W', (f, d, a) => f.cvtSW(d, a)],
+    ['TRUNC.W.S', (f, d, a) => f.toIntS(1, d, a, 'TRUNC.W.S')],
+    ['ROUND.W.S', (f, d, a) => f.toIntS(0, d, a, 'ROUND.W.S')],
+    ['C.LT.S', (f, _d, a, b) => f.compareS(12, a, b, 'C.LT.S')],
+    ['C.EQ.S', (f, _d, a, b) => f.compareS(2, a, b, 'C.EQ.S')],
+  ];
+  const run = (fn: () => void, fpu: Vr4300Fpu) => {
+    let error: string | undefined;
+    try {
+      fn();
+    } catch (e) {
+      error = (e as Error).message;
+    }
+    return { error, control: fpu.control, registers: fpu.snapshot() };
+  };
+  for (let i = 0; i < 6000; i++) {
+    status = 0x20000000 | (i & 8 ? 0x04000000 : 0);
+    const a = i % 3 === 0 ? edges[next() % edges.length]! : next(),
+      b = i % 3 === 1 ? edges[next() % edges.length]! : next(),
+      [name, direct] = ops[i % ops.length]!,
+      control = (i & 16 ? 0x800000 : 0) | (i % 7 === 0 ? i & 3 : 0);
+    for (const fpu of [fast, exact]) {
+      fpu.registers.fill(0x0123456789abcdefn);
+      fpu.control = control;
+      fpu.setWord(1, a);
+      fpu.setWord(2, b);
+    }
+    assert.deepEqual(
+      run(() => direct(fast, 3, 1, 2), fast),
+      run(() => exact.execute(name, 3, 1, 2), exact),
+      `case ${i}: ${name} ${a.toString(16)} ${b.toString(16)}`,
+    );
+  }
+  assert.ok(fast.executionStats.nativeSingle > 3000);
+});

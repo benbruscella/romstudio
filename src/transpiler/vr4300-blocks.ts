@@ -27,8 +27,36 @@ function isBranch(mnemonic: string): boolean {
 }
 
 const hex = (value: number) => '0x' + (value >>> 0).toString(16);
+/** Byte-swap a 32-bit big-endian instruction word for little-endian Int32Array guards. */
+const bswap32 = (word: number) =>
+  ((word & 0xff) << 24) |
+  ((word & 0xff00) << 8) |
+  ((word >>> 8) & 0xff00) |
+  ((word >>> 24) & 0xff) |
+  0;
 const low = (r: number) => (r === 0 ? '0' : `w[${r * 2}]`);
 const high = (r: number) => (r === 0 ? '0' : `w[${r * 2 + 1}]`);
+const fpuWordSlot = (reg: number) =>
+  (reg & 1) === 0 ? String(reg * 2) : `(st & 0x04000000 ? ${reg * 2} : ${(reg - 1) * 2 + 1})`;
+
+const singleCompareCodes: Record<string, number> = {
+  'C.F.S': 0,
+  'C.UN.S': 1,
+  'C.EQ.S': 2,
+  'C.UEQ.S': 3,
+  'C.OLT.S': 4,
+  'C.ULT.S': 5,
+  'C.OLE.S': 6,
+  'C.ULE.S': 7,
+  'C.SF.S': 8,
+  'C.NGLE.S': 9,
+  'C.SEQ.S': 10,
+  'C.NGL.S': 11,
+  'C.LT.S': 12,
+  'C.NGE.S': 13,
+  'C.LE.S': 14,
+  'C.NGT.S': 15,
+};
 
 function set32(rd: number, expression: string): string {
   return rd === 0
@@ -224,16 +252,102 @@ function trappingAdd(instruction: Vr4300Instruction, mark: string): string | und
   return `{ const t = ${low(rs)} + ${operand}; if (t >= -2147483648 && t <= 2147483647) { ${set32(destination, 't')} } else { ${mark} ${lowerVr4300(instruction)} } }`;
 }
 
-function operation(instruction: Vr4300Instruction, mark: string): string {
+/** Direct RDRAM access for CP1 loads/stores (LWC1/SWC1/LDC1/SDC1) when CP1
+ * is enabled and the effective address is an aligned KSEG0/KSEG1 RDRAM word. */
+function fpuMemory(instruction: Vr4300Instruction, mark: string): string | undefined {
+  const { mnemonic, rs, rt, signedImmediate } = instruction;
+  if (mnemonic !== 'LWC1' && mnemonic !== 'SWC1' && mnemonic !== 'LDC1' && mnemonic !== 'SDC1') {
+    return undefined;
+  }
+  const wide = mnemonic === 'LDC1' || mnemonic === 'SDC1',
+    store = mnemonic === 'SWC1' || mnemonic === 'SDC1',
+    size = wide ? 8 : 4;
+  const frCheck = wide && (rt & 1) !== 0 ? ' && (st & 0x04000000) !== 0' : '';
+  const condition = `(st & 0x20000000) !== 0${frCheck} && ${high(rs)} === (${low(rs)} >> 31) && a < -1073741824 && (a & ${size - 1}) === 0 && (a & 0x1fffffff) + ${size} <= m.byteLength`;
+  let fast: string;
+  if (wide) {
+    fast = store
+      ? `const fw = s.fpu.words; m.setUint32(p, fw[${rt * 2 + 1}]); m.setUint32(p + 4, fw[${rt * 2}]);`
+      : `const fw = s.fpu.words; fw[${rt * 2 + 1}] = m.getUint32(p); fw[${rt * 2}] = m.getUint32(p + 4);`;
+  } else {
+    const slot = fpuWordSlot(rt);
+    fast = store
+      ? `m.setUint32(p, s.fpu.words[${slot}]);`
+      : `s.fpu.words[${slot}] = m.getUint32(p);`;
+  }
+  return `{ const st = s.control.registers[12], a = ${low(rs)} + ${signedImmediate}; if (${condition}) { const p = a & 0x1fffffff; ${fast} } else { ${mark} ${lowerVr4300(instruction)} } }`;
+}
+
+/** Direct CP1 transfers and single-precision arithmetic/compares without string
+ * dispatch. CP1-unusable and non-standard cases fall back to reference code. */
+function fpuOperation(instruction: Vr4300Instruction, mark: string): string | undefined {
+  const { mnemonic, rs, rt, rd, shift } = instruction;
+  if (mnemonic === 'MFC1') {
+    const slot = fpuWordSlot(rd);
+    return `{ const st = s.control.registers[12]; if ((st & 0x20000000) !== 0) { ${set32(rt, `s.fpu.words[${slot}]`)} } else { ${mark} ${lowerVr4300(instruction)} } }`;
+  }
+  if (mnemonic === 'MTC1') {
+    const slot = fpuWordSlot(rd);
+    return `{ const st = s.control.registers[12]; if ((st & 0x20000000) !== 0) { s.fpu.words[${slot}] = ${low(rt)} >>> 0; } else { ${mark} ${lowerVr4300(instruction)} } }`;
+  }
+  if (instruction.opcode !== 17 || rs < 16) {
+    return undefined;
+  }
+  switch (mnemonic) {
+    case 'ADD.S':
+      return `${mark} s.fpu.addS(${shift}, ${rd}, ${rt});`;
+    case 'SUB.S':
+      return `${mark} s.fpu.subS(${shift}, ${rd}, ${rt});`;
+    case 'MUL.S':
+      return `${mark} s.fpu.mulS(${shift}, ${rd}, ${rt});`;
+    case 'DIV.S':
+      return `${mark} s.fpu.divS(${shift}, ${rd}, ${rt});`;
+    case 'MOV.S':
+      return `${mark} s.fpu.movS(${shift}, ${rd});`;
+    case 'ABS.S':
+      return `${mark} s.fpu.absS(${shift}, ${rd});`;
+    case 'NEG.S':
+      return `${mark} s.fpu.negS(${shift}, ${rd});`;
+    case 'CVT.S.W':
+      return `${mark} s.fpu.cvtSW(${shift}, ${rd});`;
+    case 'CVT.W.S':
+      return `${mark} s.fpu.toIntS(-1, ${shift}, ${rd}, 'CVT.W.S');`;
+    case 'ROUND.W.S':
+      return `${mark} s.fpu.toIntS(0, ${shift}, ${rd}, 'ROUND.W.S');`;
+    case 'TRUNC.W.S':
+      return `${mark} s.fpu.toIntS(1, ${shift}, ${rd}, 'TRUNC.W.S');`;
+    case 'CEIL.W.S':
+      return `${mark} s.fpu.toIntS(2, ${shift}, ${rd}, 'CEIL.W.S');`;
+    case 'FLOOR.W.S':
+      return `${mark} s.fpu.toIntS(3, ${shift}, ${rd}, 'FLOOR.W.S');`;
+    default: {
+      const code = singleCompareCodes[mnemonic];
+      if (code !== undefined) {
+        return `${mark} s.fpu.compareS(${code}, ${rd}, ${rt}, '${mnemonic}');`;
+      }
+      return undefined;
+    }
+  }
+}
+
+function operation(
+  instruction: Vr4300Instruction,
+  mark: string,
+): { code: string; canFault: boolean } {
   const add = trappingAdd(instruction, mark);
   if (add !== undefined) {
-    return add;
+    return { code: add, canFault: true };
   }
   const inline = pure(instruction);
   if (inline !== undefined) {
-    return inline;
+    return { code: inline, canFault: false };
   }
-  return memory(instruction, mark) ?? `${mark} ${lowerVr4300(instruction)}`;
+  const lowered =
+    memory(instruction, mark) ??
+    fpuMemory(instruction, mark) ??
+    fpuOperation(instruction, mark) ??
+    `${mark} ${lowerVr4300(instruction)}`;
+  return { code: lowered, canFault: true };
 }
 
 function condition(instruction: Vr4300Instruction): string {
@@ -272,13 +386,18 @@ function emitBlock(list: readonly Vr4300Instruction[]): string {
     last = list[count - 1]!,
     branchIndex = count >= 2 && isBranch(list[count - 2]!.mnemonic) ? count - 2 : -1;
   const guard = list
-    .map((i) => `m.getInt32(${hex(i.address & 0x1fffffff)}) !== ${i.word | 0}`)
+    .map((i) => `r[${hex((i.address & 0x1fffffff) >>> 2)}] !== ${bswap32(i.word)}`)
     .join(' || ');
   const body: string[] = [];
+  let canFault = false;
   const mark = (index: number) => `s.pc = ${hex(list[index]!.address)}; i = ${index};`;
   const limit = branchIndex >= 0 ? branchIndex : count;
   for (let index = 0; index < limit; index++) {
-    body.push(operation(list[index]!, mark(index)));
+    const op = operation(list[index]!, mark(index));
+    if (op.canFault) {
+      canFault = true;
+    }
+    body.push(op.code);
   }
   if (branchIndex < 0) {
     body.push(`s.endBlock(${hex(last.address + 4)}, ${count}); return ${count};`);
@@ -287,8 +406,13 @@ function emitBlock(list: readonly Vr4300Instruction[]): string {
       slot = list[count - 1]!,
       { mnemonic, address, rs, rd } = branch,
       fallThrough = hex(address + 8),
-      slotCode = operation(slot, `s.blockSlot(${hex(slot.address)}); i = ${count - 1};`);
-    body.push(`s.pc = ${hex(address)}; i = ${branchIndex};`);
+      slotOp = operation(slot, `s.blockSlot(${hex(slot.address)}); i = ${count - 1};`),
+      slotCode = slotOp.code,
+      branchCanFault = mnemonic === 'JR' || mnemonic === 'JALR' || slotOp.canFault;
+    if (branchCanFault) {
+      canFault = true;
+      body.push(`s.pc = ${hex(address)}; i = ${branchIndex};`);
+    }
     if (mnemonic === 'J' || mnemonic === 'JAL') {
       if (mnemonic === 'JAL') {
         body.push(set32(31, hex(address + 8)));
@@ -319,12 +443,21 @@ function emitBlock(list: readonly Vr4300Instruction[]): string {
       }
     }
   }
+  const lines = body.filter(Boolean);
+  if (!canFault) {
+    return [
+      `function b_${(start >>> 0).toString(16)}(s, w, m, r) {`,
+      `  if (${guard}) return 0;`,
+      ...lines.map((line) => '  ' + line),
+      '}',
+    ].join('\n');
+  }
   return [
-    `function b_${(start >>> 0).toString(16)}(s, w, m) {`,
+    `function b_${(start >>> 0).toString(16)}(s, w, m, r) {`,
     `  if (${guard}) return 0;`,
     '  let i = 0;',
     '  try {',
-    ...body.filter(Boolean).map((line) => '    ' + line),
+    ...lines.map((line) => '    ' + line),
     '  } catch (error) { s.blockTicks = i + 1; throw error; }',
     '}',
   ].join('\n');

@@ -76,7 +76,7 @@ export interface Vr4300FpuOptions {
  * big-endian memory order used by LDC1/SDC1. */
 export class Vr4300Fpu {
   readonly registers = new BigUint64Array(32);
-  private readonly words = registerWords(this.registers);
+  readonly words = registerWords(this.registers);
   private readonly single = new Float32Array(1);
   private readonly singleBits = new Uint32Array(this.single.buffer);
   /** Doubleword registers as binary64, for the guarded native path. */
@@ -576,6 +576,260 @@ export class Vr4300Fpu {
     const approximateB = sum - a,
       residual = a - (sum - approximateB) + (signedB - approximateB);
     return residual === 0 && this.nearestSingle(destination, sum);
+  }
+
+  /** Play tier: direct single-precision helpers avoiding string dispatch and
+   * repeated status/register lookups. Every helper preserves exact IEEE/VR4300
+   * rounding and FCSR flags, falling back to `execute` outside the envelope. */
+  private slot(index: number, paired: boolean): number {
+    return (
+      (paired ? index & ~1 : index) * 2 +
+      (paired && (index & 1) !== 0 ? highRegisterWord : lowRegisterWord)
+    );
+  }
+
+  movS(destination: number, left: number): void {
+    const st = this.status();
+    if ((st & 0x20000000) === 0) {
+      this.unavailable();
+    }
+    const paired = (st & 0x04000000) === 0;
+    this.words[this.slot(destination, paired)] = this.words[this.slot(left, paired)]!;
+    this.executionStats.nativeSingle++;
+  }
+
+  absS(destination: number, left: number): void {
+    const st = this.status();
+    if ((st & 0x20000000) === 0) {
+      this.unavailable();
+    }
+    const paired = (st & 0x04000000) === 0,
+      w = this.words[this.slot(left, paired)]!;
+    if (this.options.nativeSingle === false || !normalOrZero(w)) {
+      this.execute('ABS.S', destination, left, 0);
+      return;
+    }
+    this.flags(0);
+    this.words[this.slot(destination, paired)] = w & 0x7fffffff;
+    this.executionStats.nativeSingle++;
+  }
+
+  negS(destination: number, left: number): void {
+    const st = this.status();
+    if ((st & 0x20000000) === 0) {
+      this.unavailable();
+    }
+    const paired = (st & 0x04000000) === 0,
+      w = this.words[this.slot(left, paired)]!;
+    if (this.options.nativeSingle === false || !normalOrZero(w)) {
+      this.execute('NEG.S', destination, left, 0);
+      return;
+    }
+    this.flags(0);
+    this.words[this.slot(destination, paired)] = (w ^ 0x80000000) >>> 0;
+    this.executionStats.nativeSingle++;
+  }
+
+  cvtSW(destination: number, left: number): void {
+    const st = this.status();
+    if ((st & 0x20000000) === 0) {
+      this.unavailable();
+    }
+    if (this.options.nativeSingle === false || (this.control & 3) !== 0) {
+      this.execute('CVT.S.W', destination, left, 0);
+      return;
+    }
+    const paired = (st & 0x04000000) === 0,
+      value = this.words[this.slot(left, paired)]! | 0;
+    this.single[0] = value;
+    const rounded = this.single[0]!;
+    this.flags(value === rounded ? 0 : 1);
+    this.words[this.slot(destination, paired)] = this.singleBits[0]!;
+    this.executionStats.nativeSingle++;
+  }
+
+  toIntS(mode: -1 | 0 | 1 | 2 | 3, destination: number, left: number, mnemonic: string): void {
+    const st = this.status();
+    if ((st & 0x20000000) === 0) {
+      this.unavailable();
+    }
+    const paired = (st & 0x04000000) === 0,
+      aWord = this.words[this.slot(left, paired)]!;
+    if (this.options.nativeSingle === false || !normalOrZero(aWord)) {
+      this.execute(mnemonic, destination, left, 0);
+      return;
+    }
+    this.singleBits[0] = aWord;
+    const a = this.single[0]!,
+      m = mode < 0 ? this.control & 3 : mode,
+      lower = Math.floor(a),
+      fraction = a - lower;
+    const value =
+      m === 1
+        ? Math.trunc(a)
+        : m === 2
+          ? Math.ceil(a)
+          : m === 3
+            ? lower
+            : fraction < 0.5
+              ? lower
+              : fraction > 0.5
+                ? lower + 1
+                : lower % 2 === 0
+                  ? lower
+                  : lower + 1;
+    if (value < -0x80000000 || value > 0x7fffffff) {
+      this.execute(mnemonic, destination, left, 0);
+      return;
+    }
+    this.flags(value === a ? 0 : 1);
+    this.words[this.slot(destination, paired)] = value >>> 0;
+    this.executionStats.nativeSingle++;
+  }
+
+  addS(destination: number, left: number, right: number): void {
+    this.addSubS(destination, left, right, false);
+  }
+
+  subS(destination: number, left: number, right: number): void {
+    this.addSubS(destination, left, right, true);
+  }
+
+  private addSubS(destination: number, left: number, right: number, subtract: boolean): void {
+    const st = this.status();
+    if ((st & 0x20000000) === 0) {
+      this.unavailable();
+    }
+    const paired = (st & 0x04000000) === 0,
+      aWord = this.words[this.slot(left, paired)]!,
+      bWord = this.words[this.slot(right, paired)]!;
+    if (
+      this.options.nativeSingle === false ||
+      (this.control & 3) !== 0 ||
+      !normalOrZero(aWord) ||
+      !normalOrZero(bWord)
+    ) {
+      this.execute(subtract ? 'SUB.S' : 'ADD.S', destination, left, right);
+      return;
+    }
+    this.singleBits[0] = aWord;
+    const a = this.single[0]!;
+    this.singleBits[0] = bWord;
+    const signedB = subtract ? -this.single[0]! : this.single[0]!,
+      sum = a + signedB,
+      approximateB = sum - a,
+      residual = a - (sum - approximateB) + (signedB - approximateB);
+    if (residual !== 0 || (sum !== 0 && Math.abs(sum) < 2 ** -126)) {
+      this.execute(subtract ? 'SUB.S' : 'ADD.S', destination, left, right);
+      return;
+    }
+    this.single[0] = sum;
+    const rounded = this.single[0]!;
+    if (!Number.isFinite(rounded)) {
+      this.execute(subtract ? 'SUB.S' : 'ADD.S', destination, left, right);
+      return;
+    }
+    this.flags(sum === rounded ? 0 : 1);
+    this.words[this.slot(destination, paired)] = this.singleBits[0]!;
+    this.executionStats.nativeSingle++;
+  }
+
+  mulS(destination: number, left: number, right: number): void {
+    const st = this.status();
+    if ((st & 0x20000000) === 0) {
+      this.unavailable();
+    }
+    const paired = (st & 0x04000000) === 0,
+      aWord = this.words[this.slot(left, paired)]!,
+      bWord = this.words[this.slot(right, paired)]!;
+    if (
+      this.options.nativeSingle === false ||
+      (this.control & 3) !== 0 ||
+      !normalOrZero(aWord) ||
+      !normalOrZero(bWord)
+    ) {
+      this.execute('MUL.S', destination, left, right);
+      return;
+    }
+    this.singleBits[0] = aWord;
+    const a = this.single[0]!;
+    this.singleBits[0] = bWord;
+    const product = a * this.single[0]!;
+    if (product !== 0 && Math.abs(product) < 2 ** -126) {
+      this.execute('MUL.S', destination, left, right);
+      return;
+    }
+    this.single[0] = product;
+    const rounded = this.single[0]!;
+    if (!Number.isFinite(rounded)) {
+      this.execute('MUL.S', destination, left, right);
+      return;
+    }
+    this.flags(product === rounded ? 0 : 1);
+    this.words[this.slot(destination, paired)] = this.singleBits[0]!;
+    this.executionStats.nativeSingle++;
+  }
+
+  divS(destination: number, left: number, right: number): void {
+    const st = this.status();
+    if ((st & 0x20000000) === 0) {
+      this.unavailable();
+    }
+    const paired = (st & 0x04000000) === 0,
+      aWord = this.words[this.slot(left, paired)]!,
+      bWord = this.words[this.slot(right, paired)]!;
+    if (
+      this.options.nativeSingle === false ||
+      (this.control & 3) !== 0 ||
+      !normalOrZero(aWord) ||
+      !normalOrZero(bWord) ||
+      (bWord & 0x7fffffff) === 0
+    ) {
+      this.execute('DIV.S', destination, left, right);
+      return;
+    }
+    this.singleBits[0] = aWord;
+    const a = this.single[0]!;
+    this.singleBits[0] = bWord;
+    const b = this.single[0]!,
+      quotient = a / b;
+    if (quotient !== 0 && Math.abs(quotient) < 2 ** -126) {
+      this.execute('DIV.S', destination, left, right);
+      return;
+    }
+    // Single-precision (24-bit) division computed in IEEE binary64 (53 bits >=
+    // 2*24 + 1) cannot double-round, and b * rounded is exact in binary64.
+    this.single[0] = quotient;
+    const rounded = this.single[0]!;
+    if (!Number.isFinite(rounded)) {
+      this.execute('DIV.S', destination, left, right);
+      return;
+    }
+    this.flags(a === b * rounded ? 0 : 1);
+    this.words[this.slot(destination, paired)] = this.singleBits[0]!;
+    this.executionStats.nativeSingle++;
+  }
+
+  compareS(code: number, left: number, right: number, mnemonic: string): void {
+    const st = this.status();
+    if ((st & 0x20000000) === 0) {
+      this.unavailable();
+    }
+    const paired = (st & 0x04000000) === 0,
+      aWord = this.words[this.slot(left, paired)]!,
+      bWord = this.words[this.slot(right, paired)]!;
+    if (this.options.nativeSingle === false || !normalOrZero(aWord) || !normalOrZero(bWord)) {
+      this.execute(mnemonic, 0, left, right);
+      return;
+    }
+    this.singleBits[0] = aWord;
+    const a = this.single[0]!;
+    this.singleBits[0] = bWord;
+    const b = this.single[0]!,
+      result = !!((code & 4 && a < b) || (code & 2 && a === b));
+    this.flags(0);
+    this.control = result ? this.control | 0x800000 : this.control & ~0x800000;
+    this.executionStats.nativeSingle++;
   }
 
   snapshot() {
