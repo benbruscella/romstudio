@@ -1,29 +1,30 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { pcm16Wave } from '../analysis/audio-file.js';
+import { nesProgramInstructions } from '../analysis/nes-code.js';
+import type { NesAnalysisJob, NesAnalysisResult, NesRoute } from '../analysis/nes-worker.js';
+import { analyseInProcess } from '../analysis/process.js';
+import {
+  reviewedSymbols,
+  structuredStudy,
+  type StructuredStudy,
+} from '../analysis/structured-study.js';
 import { Diagnostic, sha256 } from '../core.js';
-import { readBounded } from '../files.js';
-import { repositoryRoot, gameBuildDirectory } from '../paths.js';
-import { rawNesChips } from '../media/nes.js';
-import { NesSystemBus, type NesLaunch } from '../systems/nes/system.js';
+import { gameBuildDirectory, repositoryRoot } from '../paths.js';
+import type { StartupOptions } from '../startup.js';
 import { nesBrowserPackage } from '../systems/nes.js';
-import { analyseInProcess } from './process.js';
+import { loadNesCartridge } from '../systems/nes/recipe.js';
+import { NesSystemBus } from '../systems/nes/system.js';
+import { decode, listing } from '../transpiler/mos6502.js';
+import type { EntrySample } from '../transpiler/mos6502-structure-check.js';
 import {
   emitRecoveredProgram,
   recoverStaticBranches,
   writeStaticProgram,
 } from '../transpiler/program.js';
-import { packageWeb } from '../build/web-package.js';
-import { listing, decode } from '../transpiler/mos6502.js';
-import type { Mirroring } from '../systems/nes/cartridge.js';
-import type { NesRoute, NesAnalysisJob, NesAnalysisResult } from './nes-worker.js';
-import type { StartupOptions } from '../startup.js';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { pathToFileURL } from 'node:url';
-import { nesProgramInstructions } from './nes-code.js';
-import { pcm16Wave } from './audio-file.js';
-import { reviewedSymbols, structuredStudy, type StructuredStudy } from './structured-study.js';
-import type { EntrySample } from '../transpiler/mos6502-structure-check.js';
+import { packageWeb } from './web-package.js';
 
 /** Rebuild 64 KiB memory images for captured entry states: internal RAM and its
  * mirrors at $0000–$1FFF, the cartridge's mapped $6000–$FFFF. Device registers
@@ -48,6 +49,7 @@ export interface NesGameStudy {
   /** Build checked structured routines for Learn (issue #10). */
   structured?: boolean;
 }
+
 export type NesBuildOptions = StartupOptions & {
   onProgress?: (message: string) => void;
   /** Run the original/static comparisons (exported-program replay of every route
@@ -56,62 +58,18 @@ export type NesBuildOptions = StartupOptions & {
    * and records the reference replay as 'not-run'. */
   verify?: boolean;
 };
+
 /** Common NES recovery and packaging. Per-game choices and input routes are
- * data supplied by the study; cartridge/PPU behavior stays in the system. */
+ * data supplied by the study; cartridge/PPU/timing behavior stays in the system. */
 export async function buildNesGame(study: NesGameStudy, options: NesBuildOptions = {}) {
   const verify = options.verify ?? true;
-  const recipeBytes = await readBounded(
-    options.recipePath ?? join(repositoryRoot, `src/games/nes/${study.id}/recipe.json`),
-    65536,
+  const { recipe, recipeBytes, media, timing, launch } = await loadNesCartridge(
+    join(repositoryRoot, `src/games/nes/${study.id}/recipe.json`),
+    options,
   );
-  const recipe = JSON.parse(recipeBytes.toString()) as {
-    system: string;
-    timing: string;
-    mapper: number;
-    mirroring: string;
-    mediaDirectory: string;
-    media: { name: string; role: string; sha256: string }[];
-  };
-  if (recipe.system !== 'nes' || recipe.timing !== 'pal-2a07') {
-    throw new Diagnostic('NES_RECIPE', 'Expected an explicit PAL NES recipe.');
-  }
-  const chips = new Map<string, Uint8Array>();
-  for (const item of recipe.media) {
-    if (
-      item.name.includes('/') ||
-      item.name.includes('\\') ||
-      !['prg', 'chr'].includes(item.role) ||
-      chips.has(item.role)
-    ) {
-      throw new Diagnostic('NES_MEDIA', 'Invalid or repeated chip role.');
-    }
-    const bytes = await readBounded(
-      join(options.mediaDirectory ?? join(repositoryRoot, recipe.mediaDirectory), item.name),
-      1048576,
-    );
-    if (sha256(bytes) !== item.sha256) {
-      throw new Diagnostic('MEDIA_HASH', `SHA-256 mismatch for ${item.name}.`);
-    }
-    chips.set(item.role, bytes);
-  }
-  if (!chips.has('prg') || !chips.has('chr')) {
-    throw new Diagnostic('NES_MEDIA', 'This study requires pinned PRG and CHR chips.');
-  }
-  const media = rawNesChips(chips.get('prg')!, chips.get('chr')!, {
-    mapper: recipe.mapper,
-    mirroring:
-      recipe.mirroring === 'mapper-controlled' ? 'vertical' : (recipe.mirroring as Mirroring),
-  });
-  const launch: NesLaunch = {
-    version: 1,
-    system: 'nes',
-    timing: 'pal-2a07',
-    ramFill: 0,
-    cartridge: { ...media.cartridge, prg: [...media.cartridge.prg], chr: [...media.cartridge.chr] },
-  };
   const directory = resolve(options.outputDirectory ?? gameBuildDirectory(`nes/${study.id}`));
   await mkdir(join(directory, 'analysis'), { recursive: true });
-  const worker = new URL('./nes-worker.js', import.meta.url),
+  const worker = new URL('../analysis/nes-worker.js', import.meta.url),
     traces: { route: NesRoute; result: NesAnalysisResult }[] = [];
   for (const route of study.routes) {
     options.onProgress?.(`Recovering ${study.title}: ${route.id}`);
@@ -228,6 +186,7 @@ export async function buildNesGame(study: NesGameStudy, options: NesBuildOptions
   if (checks.some((check) => !check.passed)) {
     throw new Diagnostic('NES_PARITY', JSON.stringify(checks));
   }
+  const chipLabel = timing.id === 'pal-2a07' ? '2a07' : '2a03';
   const manifest = await packageWeb({
     directory,
     titleId: study.id,
@@ -266,9 +225,8 @@ export async function buildNesGame(study: NesGameStudy, options: NesBuildOptions
       example: { controlFrames: example.result.observations.inputPolls, completion: false },
       media: media.identity,
       audio: {
-        source: 'original-2a07-register-writes',
-        model:
-          'PAL pulse/triangle/noise/DMC with nonlinear mixing and approximate analogue filters',
+        source: `original-${chipLabel}-register-writes`,
+        model: `${timing.region} pulse/triangle/noise/DMC with nonlinear mixing and approximate analogue filters`,
         sampleRate: example.result.audio.sampleRate,
         channels: 1,
         samples: example.result.audio.samples,
@@ -288,7 +246,7 @@ export async function buildNesGame(study: NesGameStudy, options: NesBuildOptions
       limitations: [
         'Bounded startup and gameplay routes; later levels and complete progression are unverified.',
         'Analogue audio response, exact DMA overlap/interrupt races, precise PPU fetch phases, reset warm-up and independent hardware parity remain unverified.',
-        'RAM power-on fill is an explicit fixture; raw-chip board identity and PAL timing come from the recipe.',
+        `RAM power-on fill is an explicit fixture; board identity and ${timing.region} timing come from the recipe.`,
       ],
     },
   });

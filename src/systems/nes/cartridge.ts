@@ -23,14 +23,15 @@ export class NesCartridge {
   readonly chr: Uint8Array;
   readonly chrRam: boolean;
   readonly ram = new Uint8Array(8192);
-  readonly registers: MapperState = {
-    shift: 0x10,
-    control: 0x0c,
-    chr0: 0,
-    chr1: 0,
-    prg: 0,
-    lastWrite: -2,
-  };
+  readonly registers: MapperState;
+  readonly ntBase = new Int32Array(4);
+  prgBase0 = 0;
+  prgBase1 = 0;
+  chrBase0 = 0;
+  chrBase1 = 0;
+  private readonly prgBanks: number;
+  private readonly chrLength: number;
+
   constructor(readonly data: CartridgeData) {
     if (![0, 1].includes(data.mapper)) {
       throw new Diagnostic('NES_MAPPER', `Mapper ${data.mapper} is unsupported.`);
@@ -50,37 +51,148 @@ export class NesCartridge {
       throw new Diagnostic('NES_CHIPS', 'Invalid PRG/CHR sizes for this board.');
     }
     this.prg = Uint8Array.from(data.prg);
+    this.prgBanks = this.prg.length >>> 14;
     this.chrRam = data.chr.length === 0;
     this.chr = this.chrRam ? new Uint8Array(8192) : Uint8Array.from(data.chr);
+    this.chrLength = this.chr.length;
+    const sync = () => this.syncBanks();
+    let shift = 0x10,
+      control = 0x0c,
+      chr0 = 0,
+      chr1 = 0,
+      prg = 0,
+      lastWrite = -2;
+    this.registers = {
+      get shift() {
+        return shift;
+      },
+      set shift(value: number) {
+        shift = value;
+      },
+      get control() {
+        return control;
+      },
+      set control(value: number) {
+        control = value;
+        sync();
+      },
+      get chr0() {
+        return chr0;
+      },
+      set chr0(value: number) {
+        chr0 = value;
+        sync();
+      },
+      get chr1() {
+        return chr1;
+      },
+      set chr1(value: number) {
+        chr1 = value;
+        sync();
+      },
+      get prg() {
+        return prg;
+      },
+      set prg(value: number) {
+        prg = value;
+        sync();
+      },
+      get lastWrite() {
+        return lastWrite;
+      },
+      set lastWrite(value: number) {
+        lastWrite = value;
+      },
+    };
+    this.syncBanks();
   }
-  prgOffset(address: number): number {
-    const count = this.prg.length / 16384;
+
+  private syncBanks(): void {
+    const count = this.prgBanks;
     if (this.data.mapper === 0) {
-      return (address - 0x8000) % this.prg.length;
+      this.prgBase0 = 0;
+      this.prgBase1 = count > 1 ? 16384 : 0;
+      this.chrBase0 = 0;
+      this.chrBase1 = 4096;
+      this.setMirroring(this.data.mirroring);
+      return;
     }
-    const mode = (this.registers.control >>> 2) & 3,
-      upper = address >= 0xc000;
-    const bank =
-      mode < 2
-        ? (this.registers.prg & 14) + Number(upper)
-        : mode === 2
-          ? upper
-            ? this.registers.prg & 15
-            : 0
-          : upper
-            ? count - 1
-            : this.registers.prg & 15;
-    return (bank % count) * 16384 + (address & 0x3fff);
+    const control = this.registers.control,
+      prg = this.registers.prg,
+      chr0 = this.registers.chr0,
+      chr1 = this.registers.chr1;
+    const mode = (control >>> 2) & 3;
+    let b0: number, b1: number;
+    if (mode < 2) {
+      const pair = prg & 14;
+      b0 = pair % count;
+      b1 = (pair + 1) % count;
+    } else if (mode === 2) {
+      b0 = 0;
+      b1 = (prg & 15) % count;
+    } else {
+      b0 = (prg & 15) % count;
+      b1 = count - 1;
+    }
+    this.prgBase0 = b0 << 14;
+    this.prgBase1 = b1 << 14;
+    const chrLen = this.chrLength;
+    if (control & 16) {
+      this.chrBase0 = (chr0 << 12) % chrLen;
+      this.chrBase1 = (chr1 << 12) % chrLen;
+    } else {
+      const pair = chr0 & 30;
+      this.chrBase0 = (pair << 12) % chrLen;
+      this.chrBase1 = ((pair + 1) << 12) % chrLen;
+    }
+    const mirror = control & 3;
+    if (mirror === 0) {
+      this.ntBase[0] = this.ntBase[1] = this.ntBase[2] = this.ntBase[3] = 0;
+    } else if (mirror === 1) {
+      this.ntBase[0] = this.ntBase[1] = this.ntBase[2] = this.ntBase[3] = 1024;
+    } else if (mirror === 2) {
+      this.ntBase[0] = 0;
+      this.ntBase[1] = 1024;
+      this.ntBase[2] = 0;
+      this.ntBase[3] = 1024;
+    } else {
+      this.ntBase[0] = 0;
+      this.ntBase[1] = 0;
+      this.ntBase[2] = 1024;
+      this.ntBase[3] = 1024;
+    }
+  }
+
+  private setMirroring(mirroring: Mirroring): void {
+    if (mirroring === 'vertical') {
+      this.ntBase[0] = 0;
+      this.ntBase[1] = 1024;
+      this.ntBase[2] = 0;
+      this.ntBase[3] = 1024;
+    } else if (mirroring === 'horizontal') {
+      this.ntBase[0] = 0;
+      this.ntBase[1] = 0;
+      this.ntBase[2] = 1024;
+      this.ntBase[3] = 1024;
+    } else {
+      const page = mirroring === 'single-high' ? 1024 : 0;
+      this.ntBase[0] = this.ntBase[1] = this.ntBase[2] = this.ntBase[3] = page;
+    }
+  }
+
+  prgOffset(address: number): number {
+    return (address < 0xc000 ? this.prgBase0 : this.prgBase1) + (address & 0x3fff);
   }
   readCpu(address: number): number {
     if (address >= 0x8000) {
-      return this.prg[this.prgOffset(address)]!;
+      return this.prg[(address < 0xc000 ? this.prgBase0 : this.prgBase1) + (address & 0x3fff)]!;
     }
     return this.ram[address & 8191]!;
   }
   writeCpu(address: number, value: number, cycle: number): void {
+    const r = this.registers;
     if (address < 0x8000) {
-      if (this.data.mapper !== 1 || !(this.registers.prg & 16)) {
+      if (this.data.mapper !== 1 || !(r.prg & 16)) {
         this.ram[address & 8191] = value;
       }
       return;
@@ -88,8 +200,7 @@ export class NesCartridge {
     if (this.data.mapper === 0) {
       return;
     }
-    const r = this.registers,
-      previous = r.lastWrite;
+    const previous = r.lastWrite;
     r.lastWrite = cycle;
     if (value & 128) {
       r.shift = 0x10;
@@ -117,40 +228,17 @@ export class NesCartridge {
     r.shift = 0x10;
   }
   chrOffset(address: number): number {
-    if (this.data.mapper === 0) {
-      return address & 8191;
-    }
-    const r = this.registers,
-      bank =
-        r.control & 16
-          ? address < 4096
-            ? r.chr0
-            : r.chr1
-          : (r.chr0 & 30) + Number(address >= 4096);
-    return (bank * 4096 + (address & 4095)) % this.chr.length;
+    return (address < 0x1000 ? this.chrBase0 : this.chrBase1) + (address & 0xfff);
   }
   readChr(address: number): number {
-    return this.chr[this.chrOffset(address)]!;
+    return this.chr[(address < 0x1000 ? this.chrBase0 : this.chrBase1) + (address & 0xfff)]!;
   }
   writeChr(address: number, value: number): void {
     if (this.chrRam) {
-      this.chr[this.chrOffset(address)] = value;
+      this.chr[(address < 0x1000 ? this.chrBase0 : this.chrBase1) + (address & 0xfff)] = value;
     }
   }
   nametableOffset(address: number): number {
-    const table = (address >>> 10) & 3;
-    const mirroring =
-      this.data.mapper === 1
-        ? (['single-low', 'single-high', 'vertical', 'horizontal'] as const)[
-            this.registers.control & 3
-          ]!
-        : this.data.mirroring;
-    const page =
-      mirroring === 'vertical'
-        ? table & 1
-        : mirroring === 'horizontal'
-          ? table >>> 1
-          : Number(mirroring === 'single-high');
-    return page * 1024 + (address & 1023);
+    return this.ntBase[(address >>> 10) & 3]! + (address & 1023);
   }
 }

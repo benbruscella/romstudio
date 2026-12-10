@@ -1,5 +1,4 @@
 import type { NesApu } from './apu.js';
-import { NES_PAL_CPU_HZ } from './timing.js';
 
 /** Host-rate output is separate from the chip's digital state and IRQs.
  * Average the mixed DAC over each sample window, then approximate the NES
@@ -14,6 +13,7 @@ export class NesAudio {
   private previous90 = 0;
   private high440 = 0;
   private low = 0;
+  private readonly cpuHz: number;
   private readonly r90: number;
   private readonly r440: number;
   private readonly lowCoefficient: number;
@@ -24,6 +24,7 @@ export class NesAudio {
     if (!Number.isFinite(sampleRate) || sampleRate < 8000 || sampleRate > 192000) {
       throw new Error('Invalid NES sample rate.');
     }
+    this.cpuHz = apu.timing.cpuHz;
     this.previous = apu.mix();
     this.r90 = Math.exp((-2 * Math.PI * 90) / sampleRate);
     this.r440 = Math.exp((-2 * Math.PI * 440) / sampleRate);
@@ -33,10 +34,10 @@ export class NesAudio {
     this.sum += this.apu.mix();
     this.count++;
     this.phase += this.sampleRate;
-    if (this.phase < NES_PAL_CPU_HZ) {
+    if (this.phase < this.cpuHz) {
       return;
     }
-    this.phase -= NES_PAL_CPU_HZ;
+    this.phase -= this.cpuHz;
     const raw = this.sum / this.count;
     this.sum = this.count = 0;
     this.high90 = this.r90 * (this.high90 + raw - this.previous);

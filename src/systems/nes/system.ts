@@ -1,14 +1,15 @@
 import { Diagnostic } from '../../contracts.js';
 import { ExecutionGap, type Machine, type Bus } from '../../runtime/mos6502.js';
 import { NesCartridge, type CartridgeData } from './cartridge.js';
+import { isNesTimingId, nesTiming, type NesTimingId, type NesTimingSpec } from './hardware.js';
 import { NesPpu } from './ppu.js';
 import { NesApu } from './apu.js';
 
-export { NES_PAL_CPU_HZ, NES_PAL_FRAME_CYCLES } from './timing.js';
+export { NES_PAL_CPU_HZ, NES_PAL_FRAME_CYCLES } from './hardware.js';
 export interface NesLaunch {
   version: 1;
   system: 'nes';
-  timing: 'pal-2a07';
+  timing: NesTimingId;
   ramFill: number;
   cartridge: CartridgeData;
 }
@@ -17,8 +18,9 @@ export interface NesLaunch {
  * separate devices; a game never receives direct host movement or tile edits. */
 export class NesSystemBus implements Bus {
   readonly decimalArithmetic = false;
+  readonly timing: NesTimingSpec;
   readonly ram = new Uint8Array(2048);
-  readonly apu = new NesApu();
+  readonly apu: NesApu;
   readonly cartridge: NesCartridge;
   readonly ppu: NesPpu;
   clock = 0;
@@ -40,27 +42,36 @@ export class NesSystemBus implements Bus {
     if (
       launch.version !== 1 ||
       launch.system !== 'nes' ||
-      launch.timing !== 'pal-2a07' ||
+      !isNesTimingId(launch.timing) ||
       !Number.isInteger(launch.ramFill) ||
       launch.ramFill < 0 ||
       launch.ramFill > 255
     ) {
       throw new Diagnostic('NES_LAUNCH', 'Invalid NES launch fixture.');
     }
+    this.timing = nesTiming(launch.timing);
+    this.apu = new NesApu(this.timing);
     this.cartridge = new NesCartridge(launch.cartridge);
-    this.ppu = new NesPpu(this.cartridge, captureDisplay);
+    this.ppu = new NesPpu(this.cartridge, captureDisplay, this.timing);
     this.ram.fill(launch.ramFill);
   }
   cpuCycle = (cycle: number, write: boolean, opcodeFetch = false): number => {
     this.advanceTo(cycle);
-    const address = this.apu.dmc.dmaAddress;
-    if (!write && opcodeFetch && address !== undefined && cycle >= this.apu.dmc.dmaReadyAt) {
-      // PAL 2A07 halts on SYNC, not arbitrary reads: this prevents DPCM from
-      // repeating a controller-register read. Halt/dummy/alignment/get consume
-      // 3/4 cycles. Fine DMC/OAM overlap and interrupt-entry races are unverified.
+    const dmc = this.apu.dmc;
+    if (
+      dmc.remaining !== 0 &&
+      !write &&
+      opcodeFetch &&
+      dmc.buffer === undefined &&
+      cycle >= dmc.dmaReadyAt
+    ) {
+      // Halts on SYNC, not arbitrary reads: this prevents DPCM from repeating a
+      // controller-register read. Halt/dummy/alignment/get consume 3/4 cycles.
+      // Fine DMC/OAM overlap and interrupt-entry races are unverified.
       const stalls = cycle & 1 ? 4 : 3;
+      const address = dmc.address;
       this.advanceTo(cycle + stalls - 1);
-      this.apu.dmc.complete(this.cartridge.readCpu(address));
+      dmc.complete(this.cartridge.readCpu(address));
       this.advanceTo(cycle + stalls);
       this.dmcStallCycles += stalls;
       return stalls;
@@ -73,9 +84,17 @@ export class NesSystemBus implements Bus {
     }
     const elapsed = cycle - this.clock;
     this.clock = cycle;
-    const dots = this.ppuFraction + elapsed * 16;
-    this.ppuFraction = dots % 5;
-    this.ppu.tick(Math.floor(dots / 5));
+    if (elapsed === 0) {
+      return;
+    }
+    if (this.timing.ppuDotsDen === 1) {
+      this.ppu.tick(elapsed * this.timing.ppuDotsNum);
+    } else {
+      const dots = this.ppuFraction + elapsed * this.timing.ppuDotsNum,
+        rem = dots % this.timing.ppuDotsDen;
+      this.ppuFraction = rem;
+      this.ppu.tick((dots - rem) / this.timing.ppuDotsDen);
+    }
     this.apu.advanceTo(cycle);
   }
   read(address: number): number {

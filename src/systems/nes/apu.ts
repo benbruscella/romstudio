@@ -1,6 +1,7 @@
 import { NesPulse } from './apu-pulse.js';
 import { NesTriangle, NesNoise, NesDmc } from './apu-channels.js';
 import { NesApuFrame } from './apu-frame.js';
+import { nesTiming, type NesTimingSpec } from './hardware.js';
 
 export const NES_LENGTHS = [
   10, 254, 20, 2, 40, 4, 80, 6, 160, 8, 60, 10, 14, 12, 26, 14, 12, 16, 24, 18, 48, 20, 96, 22, 192,
@@ -15,20 +16,26 @@ const tndMix = Float64Array.from({ length: 32768 }, (_, n) => {
   return input ? 159.79 / (1 / input + 100) : 0;
 });
 
-/** PAL Ricoh 2A07 audio hardware. CPU register writes are the sole source of
- * music and effects. Chip clocks run even when browser output is muted.
+/** PAL 2A07 / NTSC 2A03 audio hardware. CPU register writes are the sole source
+ * of music and effects. Chip clocks run even when browser output is muted.
  * See NESdev's APU, frame-counter, pulse, triangle, noise and DMC research. */
 export class NesApu {
   readonly registers = new Uint8Array(24);
   readonly pulses = [new NesPulse(true), new NesPulse(false)] as const;
   readonly triangle = new NesTriangle();
-  readonly noise = new NesNoise();
-  readonly dmc = new NesDmc();
-  readonly frame = new NesApuFrame();
+  readonly noise: NesNoise;
+  readonly dmc: NesDmc;
+  readonly frame: NesApuFrame;
   cycle = 0;
   writes = 0;
   onClock: (() => void) | undefined;
   onWrite: ((address: number, value: number, cycle: number) => void) | undefined;
+
+  constructor(readonly timing: NesTimingSpec = nesTiming('pal-2a07')) {
+    this.noise = new NesNoise(timing.noisePeriods);
+    this.dmc = new NesDmc(timing.dmcPeriods);
+    this.frame = new NesApuFrame(timing);
+  }
 
   get irq(): boolean {
     return this.frame.irq || this.dmc.irq;
@@ -91,17 +98,28 @@ export class NesApu {
     if (!Number.isSafeInteger(cycle) || cycle < this.cycle) {
       throw new Error('APU clock cannot move backwards.');
     }
+    const frame = this.frame,
+      p0 = this.pulses[0],
+      p1 = this.pulses[1],
+      tri = this.triangle,
+      noi = this.noise,
+      dmc = this.dmc,
+      quarter = this.quarter,
+      half = this.half,
+      onClock = this.onClock;
     while (this.cycle < cycle) {
-      this.cycle++;
-      this.frame.tick(this.cycle, this.quarter, this.half);
-      if (!(this.cycle & 1)) {
-        this.pulses[0].tick();
-        this.pulses[1].tick();
+      const c = ++this.cycle;
+      frame.tick(c, quarter, half);
+      if (!(c & 1)) {
+        p0.tick();
+        p1.tick();
       }
-      this.triangle.tick();
-      this.noise.tick();
-      this.dmc.tick(this.cycle);
-      this.onClock?.();
+      tri.tick();
+      noi.tick();
+      dmc.tick(c);
+      if (onClock) {
+        onClock();
+      }
     }
   }
   mix(): number {

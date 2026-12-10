@@ -1,22 +1,24 @@
 import type { BrowserTitle } from '../../web/shell-types.js';
+import { nesTiming, type NesTimingId } from './hardware.js';
 import { NesPlayer, replayNesControls, type RecordedNesControls } from './player.js';
-import { NES_PAL_CPU_HZ, NES_PAL_FRAME_CYCLES, type NesLaunch } from './system.js';
+import type { NesLaunch } from './system.js';
 
 /** Shared NES browser wiring; game-specific prose and examples stay in games/. */
 export function nesBrowserTitle(
   game: Pick<
     BrowserTitle,
     'id' | 'title' | 'eyebrow' | 'heading' | 'description' | 'example' | 'help'
-  >,
+  > & { timing?: NesTimingId },
 ): BrowserTitle {
+  const timing = nesTiming(game.timing ?? 'pal-2a07');
   return {
     ...game,
-    edition: 'PAL NES STUDY',
+    edition: `${timing.region} NES STUDY`,
     goal: 'PLAY THE ORIGINAL',
-    display: { width: 256, height: 240, frameSeconds: NES_PAL_FRAME_CYCLES / NES_PAL_CPU_HZ },
+    display: { width: 256, height: 240, frameSeconds: timing.frameCycles / timing.cpuHz },
     minimumInputPolls: 4,
     audioSupported: true,
-    audioDescription: 'Original PAL NES audio; analogue output is approximate.',
+    audioDescription: `Original ${timing.region} NES audio; analogue output is approximate.`,
     stats: [],
     actions: [
       { id: 'start', label: 'Start', hint: 'ENTER', code: 'Enter', offsets: [1, 2, 3, 4] },

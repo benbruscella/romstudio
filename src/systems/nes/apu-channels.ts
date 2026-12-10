@@ -1,11 +1,7 @@
 import { NesEnvelope } from './apu-envelope.js';
+import { PAL_DMC_PERIODS, PAL_NOISE_PERIODS } from './hardware.js';
 
-export const PAL_NOISE_PERIODS = [
-  4, 8, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778,
-] as const;
-export const PAL_DMC_PERIODS = [
-  398, 354, 316, 298, 276, 236, 210, 198, 176, 148, 132, 118, 98, 78, 66, 50,
-] as const;
+export { PAL_DMC_PERIODS, PAL_NOISE_PERIODS } from './hardware.js';
 
 /** The triangle DAC holds its last value when its counters stop the sequence;
  * disabling this channel does not replace that value with silence. */
@@ -82,6 +78,7 @@ export class NesNoise {
   control = 0;
   timer = 0;
   shift = 1;
+  constructor(private readonly periods: readonly number[] = PAL_NOISE_PERIODS) {}
 
   get output(): number {
     return this.length && !(this.shift & 1) ? this.envelope.volume : 0;
@@ -90,7 +87,7 @@ export class NesNoise {
     if (this.timer) {
       this.timer--;
     } else {
-      this.timer = PAL_NOISE_PERIODS[this.control & 15]! - 1;
+      this.timer = this.periods[this.control & 15]! - 1;
       const tap = this.control & 128 ? 6 : 1;
       const feedback = (this.shift ^ (this.shift >>> tap)) & 1;
       this.shift = (this.shift >>> 1) | (feedback << 14);
@@ -142,6 +139,7 @@ export class NesDmc {
   irq = false;
   reads = 0;
   dmaReadyAt = 0;
+  constructor(private readonly periods: readonly number[] = PAL_DMC_PERIODS) {}
 
   get dmaAddress(): number | undefined {
     return this.buffer === undefined && this.remaining ? this.address : undefined;
@@ -195,7 +193,7 @@ export class NesDmc {
       this.timer--;
       return;
     }
-    this.timer = PAL_DMC_PERIODS[this.control & 15]! - 1;
+    this.timer = this.periods[this.control & 15]! - 1;
     if (!this.silent) {
       if (this.shift & 1) {
         if (this.level <= 125) {
