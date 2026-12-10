@@ -6,8 +6,12 @@ import { repositoryRoot } from '../../../../paths.js';
 import { fnv1a } from '../../../../systems/n64/fast3d.js';
 import { aspMainMicrocode } from '../../../../systems/n64/aspmain.js';
 import { RspRecovery } from '../../../../transpiler/rsp-recovery.js';
+import { compareAudioTask, randomAudioCases } from '../../../../analysis/n64-aspmain.js';
 import { loadSm64Cartridge } from './cartridge.js';
-import { compareAudioTask, randomAudioCases, sm64AudioMicrocode } from './audio-play.js';
+import { sm64Hardware } from './fixture.js';
+
+/** Where the SM64 EU cartridge stores its audio microcode (canonical byte order). */
+const sm64AudioMicrocode = { text: 0xb7f10, data: 0xc7390, dataBytes: 0x2c0 } as const;
 
 test('SM64 EU play-tier audio matches the original audio microcode on random tasks', async (t) => {
   try {
@@ -27,7 +31,7 @@ test('SM64 EU play-tier audio matches the original audio microcode on random tas
   const recovery = new RspRecovery('play-audio-differential');
   let handled = 0;
   for (const item of randomAudioCases(1, 450)) {
-    const result = compareAudioTask(text, data, recovery, item);
+    const result = compareAudioTask(text, data, recovery, item, sm64Hardware);
     assert.ok(result.passed, `${result.name}: ${result.detail}`);
     handled += Number(result.handled);
   }

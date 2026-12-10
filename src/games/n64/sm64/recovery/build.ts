@@ -1,6 +1,10 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { packageN64Playback, type N64PreparedPlayback } from '../../../../build/n64-package.js';
+import {
+  packageN64Playback,
+  packageN64Web,
+  type N64PreparedPlayback,
+} from '../../../../build/n64-package.js';
 import { Diagnostic } from '../../../../contracts.js';
 import { sha256 } from '../../../../core.js';
 import { gameBuildDirectory } from '../../../../paths.js';
@@ -13,8 +17,7 @@ import { loadSm64Capture, prepareSm64Playback, type Sm64PlaybackOptions } from '
  * instruction functions, exact captured launch memories and its worker UI. */
 export async function buildSm64Web(options: Sm64PlaybackOptions = {}) {
   await ensureSm64StartupStudy(options);
-  const prepared = await prepareSm64Playback(options);
-  return packageSm64Playback(prepared, options);
+  return packageSm64Playback(await prepareSm64Playback(options), options);
 }
 
 /** The bounded CPU startup study ships as Learn source. It lives in
@@ -39,29 +42,19 @@ async function ensureSm64StartupStudy(options: Sm64PlaybackOptions): Promise<voi
 /** Build: package the saved recovery capture with the current code, without
  * re-verifying. The manifest marks verification stale unless the capture was
  * verified for these exact sources; `verify-game` refreshes it. */
-export async function packageSm64Web(options: Sm64PlaybackOptions = {}) {
-  await ensureSm64StartupStudy(options);
-  let capture: Awaited<ReturnType<typeof loadSm64Capture>>;
-  try {
-    capture = await loadSm64Capture(options);
-  } catch (error) {
-    if (!(error instanceof Diagnostic) || error.code !== 'SM64_CAPTURE') {
-      throw error;
-    }
-    // A clean dist/ has no capture: run the original recovery once and save
-    // it. The static replay comparison stays in verification.
-    options.onProgress?.(
-      'No SM64 capture yet; running the original recovery once (no comparison)…',
-    );
-    await prepareSm64Playback({ ...options, skipReplay: true });
-    capture = await loadSm64Capture(options);
-  }
-  options.onProgress?.(
-    capture.current
-      ? 'Packaging SM64 from the capture verified for the current sources…'
-      : `Packaging SM64 from capture ${capture.record.fingerprint.slice(0, 8)}…; verification is stale until npm run cli -- verify-game n64/sm64.`,
+export function packageSm64Web(options: Sm64PlaybackOptions = {}) {
+  return packageN64Web(
+    {
+      gameKey: 'n64/sm64',
+      label: 'SM64',
+      captureCode: 'SM64_CAPTURE',
+      beforePackage: ensureSm64StartupStudy,
+      loadCapture: loadSm64Capture,
+      prepare: prepareSm64Playback,
+      packagePlayback: packageSm64Playback,
+    },
+    options,
   );
-  return packageSm64Playback(capture, { ...options, verified: capture.current });
 }
 
 /** Package a capture separately from the expensive recovery. This also lets

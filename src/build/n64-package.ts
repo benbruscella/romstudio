@@ -2,10 +2,15 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertSourceSnapshot, type SourceSnapshot } from '../analysis/source-snapshot.js';
+import {
+  assertSourceSnapshot,
+  sourceSnapshot,
+  type SourceSnapshot,
+} from '../analysis/source-snapshot.js';
 import { Diagnostic, sha256 } from '../core.js';
 import type { GameKey } from '../game-id.js';
 import { gameBuildDirectory, gameCaptureDirectory, repositoryRoot } from '../paths.js';
+import { encodePng } from '../png.js';
 import type { RspMachine, RspProgram } from '../runtime/rsp.js';
 import type { Vr4300Machine, Vr4300Program } from '../runtime/vr4300.js';
 import type { StartupOptions } from '../startup.js';
@@ -17,8 +22,9 @@ import {
 } from '../systems/n64/checkpoint.js';
 import type { LoadedN64Cartridge } from '../systems/n64/cartridge.js';
 import type { N64Hardware } from '../systems/n64/hardware.js';
+import { renderN64ColorImage } from '../systems/n64/render.js';
 import { N64System } from '../systems/n64/system.js';
-import type { N64Recovery } from '../transpiler/n64-recovery.js';
+import { N64Recovery } from '../transpiler/n64-recovery.js';
 import { importStaticProgram } from '../transpiler/program.js';
 import { liftRsp, type RspInstruction } from '../transpiler/rsp.js';
 import { programFiles } from '../transpiler/static.js';
@@ -49,6 +55,45 @@ export interface N64PreparedPlayback {
   record: N64PlaybackRecord;
   files: Record<string, Uint8Array>;
   media: LoadedN64Cartridge;
+}
+
+export interface N64PlaybackOptions extends StartupOptions {
+  onProgress?: (message: string) => void;
+  /** Explicit analysis fixture, never a relabelled current-source cache. The
+   * new run records its earlier origin and checks current execution afresh. */
+  titleFixtureFingerprint?: string;
+  /** Replay current static code against an explicitly checked earlier original
+   * endpoint/PCM stream. This does not rerun original recovery under new source. */
+  replayFixtureFingerprint?: string;
+  /** Build: capture the original run for packaging but skip the static
+   * replay comparison, which belongs to verification (`verify-game`). */
+  skipReplay?: boolean;
+}
+
+export interface N64PlaybackSpec {
+  gameKey: GameKey;
+  codePrefix: string;
+  titleFullSyncs: number;
+  openingFullSyncs: number;
+  budgetTicks?: number;
+  minControllerReads?: number;
+  clearTrace?: boolean;
+  sourceFiles: readonly string[];
+  loadCartridge: (options: StartupOptions) => Promise<LoadedN64Cartridge>;
+  hardware?: (media: LoadedN64Cartridge) => N64Hardware;
+  defaultOrigin: (media: LoadedN64Cartridge) => Record<string, unknown>;
+  bootToStart: (
+    media: LoadedN64Cartridge,
+    recovery: N64Recovery,
+    options: N64PlaybackOptions,
+  ) => Promise<N64System>;
+  titleControls?: (system: N64System) => void;
+  onTitleSync?: (system: N64System, recovery: N64Recovery) => void;
+  openingControls: (system: N64System) => void;
+  openingProgress: string;
+  onOpeningSync?: (system: N64System, recovery: N64Recovery) => void;
+  replayProgress: (cpuCount: number, rspCount: number) => string;
+  pngWidth?: (system: N64System) => number;
 }
 
 const packagedCaptureFiles = [
@@ -413,6 +458,394 @@ export async function loadN64Capture(
     media,
     current: chosen.current && passed(chosen.record),
   };
+}
+
+/** Shared N64 recovery, reference-replay verification and capture caching.
+ * Cartridge modules supply only boot/control hooks, sync boundaries and
+ * coverage envelopes. */
+export async function prepareN64Playback(
+  spec: N64PlaybackSpec,
+  options: N64PlaybackOptions = {},
+): Promise<N64PreparedPlayback> {
+  const prefix = spec.codePrefix;
+  if (options.titleFixtureFingerprint && options.replayFixtureFingerprint) {
+    throw new Diagnostic(
+      `${prefix}_FIXTURE_MODE`,
+      'Select a title fixture or an original replay reference, not both.',
+    );
+  }
+  const directory = join(gameCaptureDirectory(spec.gameKey), 'playback');
+  await mkdir(directory, { recursive: true });
+  const media = await spec.loadCartridge(options);
+  const hardware = spec.hardware ? spec.hardware(media) : media.hardware;
+  let fixture: { record: N64PlaybackRecord; files: Record<string, Uint8Array> } | undefined;
+  if (options.titleFixtureFingerprint || options.replayFixtureFingerprint) {
+    const id = (options.titleFixtureFingerprint ?? options.replayFixtureFingerprint)!;
+    if (!/^[a-f0-9]{64}$/.test(id)) {
+      throw new Diagnostic(
+        `${prefix}_TITLE_FIXTURE`,
+        'Expected a captured-title source fingerprint.',
+      );
+    }
+    const root = join(directory, id);
+    const record = JSON.parse(
+      await readFile(join(root, 'record.json'), 'utf8'),
+    ) as N64PlaybackRecord;
+    if (
+      record.fingerprint !== id ||
+      record.verification.referenceReplay !== 'passed' ||
+      record.verification.checks.some((check) => !check.passed)
+    ) {
+      throw new Diagnostic(
+        `${prefix}_TITLE_FIXTURE`,
+        'The earlier capture has no successful recorded replay.',
+      );
+    }
+    const files: Record<string, Uint8Array> = {};
+    for (const [name, hash] of Object.entries(record.files)) {
+      if (!/^[a-z][a-z0-9.-]*$/.test(name)) {
+        throw new Diagnostic(`${prefix}_TITLE_FIXTURE`, 'Invalid captured file name.');
+      }
+      const bytes = await readFile(join(root, name));
+      if (sha256(bytes) !== hash) {
+        throw new Diagnostic(`${prefix}_TITLE_FIXTURE`, `Changed earlier capture: ${name}.`);
+      }
+      files[name] = bytes;
+    }
+    if (record.mediaSha256 && record.mediaSha256 !== media.identity.canonicalSha256) {
+      throw new Diagnostic(
+        `${prefix}_TITLE_FIXTURE`,
+        'The captured cartridge differs from this recipe.',
+      );
+    }
+    if (
+      !files['title.json'] ||
+      files['rdram.bin']?.length !== hardware.ramBytes ||
+      files['signal.bin']?.length !== 8192
+    ) {
+      throw new Diagnostic(
+        `${prefix}_TITLE_FIXTURE`,
+        'The captured title memories are incomplete.',
+      );
+    }
+    fixture = { record, files };
+  }
+  const origin = fixture
+    ? {
+        kind: options.replayFixtureFingerprint
+          ? 'earlier-verified-original-endpoint'
+          : 'earlier-captured-title-fixture',
+        sourceFingerprint: fixture.record.fingerprint,
+        files: Object.fromEntries(
+          (options.replayFixtureFingerprint
+            ? Object.keys(fixture.record.files)
+            : ['title.json', 'rdram.bin', 'signal.bin']
+          ).map((name) => [name, fixture!.record.files[name]]),
+        ),
+        earlierStartup: 'not reverified under the current model',
+      }
+    : spec.defaultOrigin(media);
+  const modelSources = await sourceSnapshot([
+    ...spec.sourceFiles,
+    'src/systems/n64/web/worker.ts',
+    'src/systems/n64/web/app.ts',
+  ]);
+  const fingerprint = sha256(JSON.stringify([media.identity, origin, modelSources]));
+  // Capture cache is content-addressed to the exact media, fixture and modeled
+  // machine semantics. No manual dist/work scratch file is an input.
+  const cache = join(directory, fingerprint);
+  const cached = await readCachedN64Playback(cache, fingerprint, modelSources, media, {
+    ...(options.skipReplay ? { skipReplay: true } : {}),
+    recordCode: `${prefix}_PLAYBACK_RECORD`,
+    hashCode: `${prefix}_PLAYBACK_HASH`,
+  });
+  if (cached) {
+    return cached;
+  }
+  const runOptions = {
+    ...(spec.budgetTicks !== undefined ? { budgetTicks: spec.budgetTicks } : {}),
+    diagnosticCode: `${prefix}_PLAYBACK_BUDGET`,
+    ...(options.onProgress ? { progress: options.onProgress } : {}),
+    ...(spec.clearTrace !== undefined ? { clearTrace: spec.clearTrace } : {}),
+  };
+  if (options.replayFixtureFingerprint && fixture) {
+    const files = fixture.files;
+    if (
+      !fixture.record.verification.checks.some(
+        (c) => c.name === 'original-vs-static-stereo-pcm' && c.passed,
+      ) ||
+      !files['end.json'] ||
+      files['end-rdram.bin']?.length !== hardware.ramBytes ||
+      files['end-signal.bin']?.length !== 8192 ||
+      !files['pcm.json']
+    ) {
+      throw new Diagnostic(
+        `${prefix}_REPLAY_REFERENCE`,
+        'The reference needs a checked original endpoint and stereo PCM stream. Run original/static recovery first.',
+      );
+    }
+    const title = JSON.parse(Buffer.from(files['title.json']!).toString()) as N64Checkpoint,
+      expected = JSON.parse(Buffer.from(files['end.json']).toString()) as N64Checkpoint,
+      pcm = JSON.parse(Buffer.from(files['pcm.json']).toString()) as {
+        encoding: string;
+        original: { samples: number; sha256: string };
+      };
+    if (
+      title.devices.display.fullSyncs !== spec.titleFullSyncs ||
+      expected.devices.display.fullSyncs !== spec.openingFullSyncs ||
+      pcm.encoding !== 'float64le-left-right-source-rate' ||
+      !Number.isSafeInteger(pcm.original.samples) ||
+      pcm.original.samples < 1 ||
+      !/^[a-f0-9]{64}$/.test(pcm.original.sha256)
+    ) {
+      throw new Diagnostic(
+        `${prefix}_REPLAY_REFERENCE`,
+        'The original reference boundary or PCM encoding is invalid.',
+      );
+    }
+    options.onProgress?.(
+      'Comparing current static execution with the explicitly selected earlier original endpoint and PCM stream…',
+    );
+    const cpu = (await importStaticProgram<Vr4300Machine>(
+        liftVr4300Pages(
+          JSON.parse(Buffer.from(files['cpu.json']!).toString()) as Vr4300Instruction[],
+        ),
+      )) as Vr4300Program,
+      rsp = (await importStaticProgram<RspMachine>(
+        liftRsp(JSON.parse(Buffer.from(files['rsp.json']!).toString()) as RspInstruction[]),
+      )) as RspProgram,
+      replay = new N64System(media.rom, 0, hardware, true);
+    replay.memory.ram.bytes.set(files['rdram.bin']!);
+    replay.memory.signal.memory.set(files['signal.bin']!);
+    replay.enableRsp(rsp.step, rsp.prepareLinear, rsp.runLocal);
+    replay.restore(title);
+    spec.openingControls(replay);
+    const finishPcm = observeN64Pcm(replay);
+    runN64UntilSync(replay, cpu.step, spec.openingFullSyncs, {
+      ...runOptions,
+      ...(cpu.idleAddresses ? { idleAddresses: cpu.idleAddresses } : {}),
+    });
+    const actualPcm = finishPcm();
+    const minReads = spec.minControllerReads ?? 50;
+    const checks = [
+      {
+        name: 'captured-original-vs-static-processors-devices-and-clock',
+        passed: JSON.stringify(compactN64Checkpoint(replay)) === JSON.stringify(expected),
+      },
+      {
+        name: 'captured-original-vs-static-rdram',
+        passed: sha256(replay.memory.ram.bytes) === fixture.record.files['end-rdram.bin'],
+      },
+      {
+        name: 'captured-original-vs-static-sp-memory',
+        passed: sha256(replay.memory.signal.memory) === fixture.record.files['end-signal.bin'],
+      },
+      {
+        name: 'captured-original-controller-traffic',
+        passed:
+          replay.memory.serial.controllerReads > title.devices.serial.controllerReads + minReads,
+      },
+      {
+        name: 'captured-original-vs-static-stereo-pcm',
+        passed:
+          actualPcm.samples === pcm.original.samples && actualPcm.sha256 === pcm.original.sha256,
+      },
+    ];
+    if (checks.some((c) => !c.passed)) {
+      throw new Diagnostic(`${prefix}_REFERENCE_PARITY`, JSON.stringify(checks));
+    }
+    await assertSourceSnapshot(modelSources);
+    const record: N64PlaybackRecord = {
+      fingerprint,
+      sourceSnapshot: modelSources,
+      origin,
+      mediaSha256: media.identity.canonicalSha256,
+      verification: {
+        referenceReplay: 'passed',
+        hardwareParity: 'unverified',
+        gameplay: 'unverified',
+        pixelPrecision: 'functional-approximation',
+        checks,
+      },
+      title: fixture.record.title,
+      end: fixture.record.end,
+      files: fixture.record.files,
+    };
+    return persistN64Playback(cache, record, files, media);
+  }
+  const recovery = new N64Recovery();
+  let native: N64System;
+  if (fixture) {
+    options.onProgress?.(
+      'Restoring the explicitly selected earlier title fixture; checking current original/static execution from that state…',
+    );
+    native = new N64System(media.rom, 0, hardware);
+    native.memory.ram.bytes.set(fixture.files['rdram.bin']!);
+    native.memory.signal.memory.set(fixture.files['signal.bin']!);
+    native.restore(
+      JSON.parse(Buffer.from(fixture.files['title.json']!).toString()) as N64Checkpoint,
+    );
+    if (native.memory.display.fullSyncs !== spec.titleFullSyncs) {
+      throw new Diagnostic(
+        `${prefix}_TITLE_FIXTURE`,
+        `Expected the original title at FullSync ${spec.titleFullSyncs}.`,
+      );
+    }
+  } else {
+    native = await spec.bootToStart(media, recovery, options);
+  }
+  native.memory.display.beforeDraw = undefined;
+  native.enableRsp(recovery.stepRsp);
+  recovery.includeRspMemory(native.memory.signal.memory.subarray(4096));
+  if (!fixture) {
+    spec.titleControls?.(native);
+  }
+  runN64UntilSync(native, recovery.stepCpu, spec.titleFullSyncs, {
+    ...runOptions,
+    recovery,
+    idleAddresses: recovery.idleAddresses,
+  });
+  spec.onTitleSync?.(native, recovery);
+  const title = compactN64Checkpoint(native),
+    ram = native.memory.ram.bytes.slice(),
+    signal = native.memory.signal.memory.slice();
+  const titlePixels = renderN64ColorImage(ram, native.memory.display.colorImage, 240);
+  const titleWidth = spec.pngWidth ? spec.pngWidth(native) : native.memory.display.colorImage.width;
+  const originalPcm = observeN64Pcm(native);
+  spec.openingControls(native);
+  options.onProgress?.(spec.openingProgress);
+  runN64UntilSync(native, recovery.stepCpu, spec.openingFullSyncs, {
+    ...runOptions,
+    recovery,
+    idleAddresses: recovery.idleAddresses,
+  });
+  spec.onOpeningSync?.(native, recovery);
+  const programs = recovery.emit();
+  options.onProgress?.(
+    spec.replayProgress(programs.cpu.instructions.length, programs.rsp.instructions.length),
+  );
+  const expectedPcm = originalPcm();
+  let actualPcm: typeof expectedPcm | undefined;
+  let checks: { name: string; passed: boolean }[] = [];
+  if (options.skipReplay) {
+    options.onProgress?.(
+      'Saved the original capture; the static replay comparison runs in verification, not build.',
+    );
+  } else {
+    ({ actualPcm, checks } = await verifyN64ReferenceReplay({
+      rom: media.rom,
+      hardware,
+      title,
+      ram,
+      signal,
+      programs,
+      native,
+      expectedPcm,
+      endSync: spec.openingFullSyncs,
+      ...(spec.minControllerReads !== undefined
+        ? { minControllerReads: spec.minControllerReads }
+        : {}),
+      ...(spec.budgetTicks !== undefined ? { budgetTicks: spec.budgetTicks } : {}),
+      diagnosticCode: `${prefix}_PLAYBACK_PARITY`,
+      installControls: spec.openingControls,
+      ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+      ...(spec.clearTrace !== undefined ? { clearTrace: spec.clearTrace } : {}),
+    }));
+  }
+  await assertSourceSnapshot(modelSources);
+  const files: Record<string, Uint8Array> = {};
+  const put = (name: string, bytes: Uint8Array | string) => {
+    files[name] = typeof bytes === 'string' ? Buffer.from(bytes) : bytes;
+  };
+  put('title.json', JSON.stringify(title));
+  put('rdram.bin', ram);
+  put('signal.bin', signal);
+  // Keep a checked original endpoint for later performance/debug fixtures.
+  // The browser still starts at the original title unless explicitly testing
+  // a different declared capture; these files remain analysis inputs.
+  put('end.json', JSON.stringify(compactN64Checkpoint(native)));
+  put('end-rdram.bin', native.memory.ram.bytes);
+  put('end-signal.bin', native.memory.signal.memory);
+  put(
+    'pcm.json',
+    JSON.stringify({
+      encoding: 'float64le-left-right-source-rate',
+      original: expectedPcm,
+      static: actualPcm ?? null,
+    }),
+  );
+  put('title.png', encodePng(titleWidth, 240, titlePixels));
+  put('cpu.json', JSON.stringify(programs.cpu.instructions));
+  put('rsp.json', JSON.stringify(programs.rsp.instructions));
+  put('cpu-observed.json', JSON.stringify(recovery.observations('cpu')));
+  put('rsp-observed.json', JSON.stringify(recovery.observations('rsp')));
+  const openingWidth = spec.pngWidth
+    ? spec.pngWidth(native)
+    : native.memory.display.colorImage.width;
+  put(
+    'opening.png',
+    encodePng(
+      openingWidth,
+      240,
+      renderN64ColorImage(native.memory.ram.bytes, native.memory.display.colorImage, 240),
+    ),
+  );
+  const record: N64PlaybackRecord = {
+    fingerprint,
+    sourceSnapshot: modelSources,
+    origin,
+    mediaSha256: media.identity.canonicalSha256,
+    verification: {
+      referenceReplay: options.skipReplay ? 'not-run' : 'passed',
+      hardwareParity: 'unverified',
+      gameplay: 'unverified',
+      pixelPrecision: 'functional-approximation',
+      checks,
+    },
+    title: { ticks: title.ticks, fullSyncs: spec.titleFullSyncs },
+    end: { ticks: native.ticks, fullSyncs: spec.openingFullSyncs },
+    files: Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, sha256(bytes)])),
+  };
+  return persistN64Playback(cache, record, files, media);
+}
+
+/** Build: package the saved recovery capture with the current code, running
+ * a one-time capture (without replay comparison) when dist/ is clean. */
+export async function packageN64Web<TResult>(
+  spec: {
+    gameKey: GameKey;
+    label: string;
+    captureCode: string;
+    beforePackage?: (options: N64PlaybackOptions) => Promise<void>;
+    loadCapture: (options: StartupOptions) => Promise<N64PreparedPlayback & { current: boolean }>;
+    prepare: (options: N64PlaybackOptions) => Promise<N64PreparedPlayback>;
+    packagePlayback: (
+      prepared: N64PreparedPlayback,
+      options: StartupOptions & { verified?: boolean },
+    ) => Promise<TResult>;
+  },
+  options: N64PlaybackOptions = {},
+): Promise<TResult> {
+  await spec.beforePackage?.(options);
+  let capture: N64PreparedPlayback & { current: boolean };
+  try {
+    capture = await spec.loadCapture(options);
+  } catch (error) {
+    if (!(error instanceof Diagnostic) || error.code !== spec.captureCode) {
+      throw error;
+    }
+    options.onProgress?.(
+      `No ${spec.label} capture yet; running the original recovery once (no comparison)…`,
+    );
+    await spec.prepare({ ...options, skipReplay: true });
+    capture = await spec.loadCapture(options);
+  }
+  options.onProgress?.(
+    capture.current
+      ? `Packaging ${spec.label} from the capture verified for the current sources…`
+      : `Packaging ${spec.label} from capture ${capture.record.fingerprint.slice(0, 8)}…; verification is stale until npm run cli -- verify-game ${spec.gameKey}.`,
+  );
+  return spec.packagePlayback(capture, { ...options, verified: capture.current });
 }
 
 /** Shared static N64 web packager. Emits recovered CPU/RSP instruction pages,

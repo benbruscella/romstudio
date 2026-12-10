@@ -1,33 +1,27 @@
-import { packageN64Playback, type N64PreparedPlayback } from '../../../../build/n64-package.js';
-import { Diagnostic } from '../../../../contracts.js';
+import {
+  packageN64Playback,
+  packageN64Web,
+  type N64PreparedPlayback,
+} from '../../../../build/n64-package.js';
 import type { StartupOptions } from '../../../../startup.js';
 import { loadDk64Capture, prepareDk64Playback, type Dk64PlaybackOptions } from './playback.js';
 
 export async function buildDk64Web(options: Dk64PlaybackOptions = {}) {
-  const prepared = await prepareDk64Playback(options);
-  return packageDk64Playback(prepared, options);
+  return packageDk64Playback(await prepareDk64Playback(options), options);
 }
 
-export async function packageDk64Web(options: Dk64PlaybackOptions = {}) {
-  let capture: Awaited<ReturnType<typeof loadDk64Capture>>;
-  try {
-    capture = await loadDk64Capture(options);
-  } catch (error) {
-    if (!(error instanceof Diagnostic) || error.code !== 'DK64_CAPTURE') {
-      throw error;
-    }
-    options.onProgress?.(
-      'No DK64 capture yet; running the original recovery once (no comparison)…',
-    );
-    await prepareDk64Playback({ ...options, skipReplay: true });
-    capture = await loadDk64Capture(options);
-  }
-  options.onProgress?.(
-    capture.current
-      ? 'Packaging DK64 from the capture verified for the current sources…'
-      : `Packaging DK64 from capture ${capture.record.fingerprint.slice(0, 8)}…; verification is stale until npm run cli -- verify-game n64/dk64.`,
+export function packageDk64Web(options: Dk64PlaybackOptions = {}) {
+  return packageN64Web(
+    {
+      gameKey: 'n64/dk64',
+      label: 'DK64',
+      captureCode: 'DK64_CAPTURE',
+      loadCapture: loadDk64Capture,
+      prepare: prepareDk64Playback,
+      packagePlayback: packageDk64Playback,
+    },
+    options,
   );
-  return packageDk64Playback(capture, { ...options, verified: capture.current });
 }
 
 export function packageDk64Playback(
