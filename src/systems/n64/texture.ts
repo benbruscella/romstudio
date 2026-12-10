@@ -52,10 +52,55 @@ const decodeRgba16 = (half: number) => {
     b = (half >>> 1) & 31;
   return rgba((r << 3) | (r >>> 2), (g << 3) | (g >>> 2), (b << 3) | (b >>> 2), (half & 1) * 255);
 };
+/** Precomputed RGBA16 (5551) -> packed RGBA32 lookup table. */
+const rgba16Table = new Int32Array(65536);
+for (let half = 0; half < 65536; half++) {
+  rgba16Table[half] = decodeRgba16(half);
+}
 const decodeIa16 = (half: number) => {
   const i = half >>> 8;
   return rgba(i, i, i, half & 255);
 };
+/** Unrolled 3-tap bilinear channel blend; weights sum to at most 32. */
+function blendThree(a: number, b: number, c: number, wb: number, wc: number): number {
+  const a0 = a >>> 24,
+    a1 = (a >>> 16) & 255,
+    a2 = (a >>> 8) & 255,
+    a3 = a & 255;
+  const r0 = (a0 * 32 + ((b >>> 24) - a0) * wb + ((c >>> 24) - a0) * wc + 16) >> 5,
+    r1 = (a1 * 32 + (((b >>> 16) & 255) - a1) * wb + (((c >>> 16) & 255) - a1) * wc + 16) >> 5,
+    r2 = (a2 * 32 + (((b >>> 8) & 255) - a2) * wb + (((c >>> 8) & 255) - a2) * wc + 16) >> 5,
+    r3 = (a3 * 32 + ((b & 255) - a3) * wb + ((c & 255) - a3) * wc + 16) >> 5;
+  return (r0 << 24) | (r1 << 16) | (r2 << 8) | r3;
+}
+function makeCoordinateWrapper(
+  limit: number,
+  mask: number,
+  mirror: boolean,
+  clamp: boolean,
+): (value: number) => number {
+  const bound = clamp || mask === 0,
+    width = 1 << mask,
+    period = (mirror ? width * 2 : width) - 1;
+  if (!bound && mask && !mirror) {
+    return (value) => value & period;
+  }
+  if (bound && !mask) {
+    return (value) => (value <= 0 ? 0 : value >= limit ? limit : value);
+  }
+  return (value) => {
+    if (bound) {
+      value = value <= 0 ? 0 : value >= limit ? limit : value;
+    }
+    if (mask) {
+      value &= period;
+      if (mirror && value >= width) {
+        value = period - value;
+      }
+    }
+    return value;
+  };
+}
 const unpack = (color: number): [number, number, number, number] => [
   color >>> 24,
   (color >>> 16) & 255,
@@ -461,72 +506,80 @@ export class N64Texture {
   prepare(index: number, filtered: boolean): (s: number, t: number) => number {
     const tile = { ...this.tiles[index]! },
       bytes = this.bytes,
-      bits = 4 * 2 ** tile.size,
       limitS = Math.max(0, (tile.sh - tile.sl) >> 2),
       limitT = Math.max(0, (tile.th - tile.tl) >> 2),
       scaleS = 2 ** (tile.shiftS <= 10 ? -tile.shiftS : 16 - tile.shiftS),
       scaleT = 2 ** (tile.shiftT <= 10 ? -tile.shiftT : 16 - tile.shiftT);
     const tmem = tile.tmem,
-      line = tile.line,
-      address = (x: number, y: number) =>
-        ((tmem + y * line) * 8 + Math.floor((x * bits) / 8)) ^ ((y & 1) * 4);
+      line = tile.line;
     let fetch: (x: number, y: number) => number;
     if (this.tlut & 2 && tile.size <= 1) {
       const palette = tile.palette << 4,
-        wide = tile.size === 1;
-      fetch = (x, y) => {
-        const byte = bytes[address(x, y) & 4095]!;
-        return this.paletteColor(wide ? byte : palette | (x & 1 ? byte & 15 : byte >>> 4));
-      };
+        wide = tile.size === 1,
+        count = wide ? 256 : 16,
+        lut = new Int32Array(count),
+        ia = this.tlut === 3;
+      for (let entry = 0; entry < count; entry++) {
+        const at = 2048 + (((wide ? entry : palette | entry) & 255) << 3),
+          half = (bytes[at]! << 8) | bytes[at + 1]!;
+        lut[entry] = ia ? decodeIa16(half) : rgba16Table[half]!;
+      }
+      fetch = wide
+        ? (x, y) => lut[bytes[(((tmem + y * line) * 8 + x) ^ ((y & 1) * 4)) & 4095]!]!
+        : (x, y) => {
+            const byte = bytes[(((tmem + y * line) * 8 + (x >> 1)) ^ ((y & 1) * 4)) & 4095]!;
+            return lut[x & 1 ? byte & 15 : byte >>> 4]!;
+          };
     } else if (tile.size === 3) {
       fetch = (x, y) => this.texel32(tile, x, y);
     } else if (tile.format === 0 && tile.size === 2) {
       fetch = (x, y) => {
-        const a = address(x, y),
-          half = (bytes[a & 4095]! << 8) | bytes[(a + 1) & 4095]!,
-          r = half >>> 11,
-          g = (half >>> 6) & 31,
-          b = (half >>> 1) & 31;
-        return rgba(
-          (r << 3) | (r >>> 2),
-          (g << 3) | (g >>> 2),
-          (b << 3) | (b >>> 2),
-          (half & 1) * 255,
-        );
+        const a = ((tmem + y * line) * 8 + x * 2) ^ ((y & 1) * 4);
+        return rgba16Table[(bytes[a & 4095]! << 8) | bytes[(a + 1) & 4095]!]!;
       };
     } else if (tile.format === 3 && tile.size === 2) {
       fetch = (x, y) => {
-        const a = address(x, y),
+        const a = ((tmem + y * line) * 8 + x * 2) ^ ((y & 1) * 4),
           i = bytes[a & 4095]!;
         return rgba(i, i, i, bytes[(a + 1) & 4095]!);
       };
     } else if (tile.format === 3 && tile.size === 1) {
       fetch = (x, y) => {
-        const byte = bytes[address(x, y) & 4095]!,
+        const byte = bytes[(((tmem + y * line) * 8 + x) ^ ((y & 1) * 4)) & 4095]!,
           i = (byte >>> 4) * 17;
         return rgba(i, i, i, (byte & 15) * 17);
       };
     } else if (tile.format === 3 && tile.size === 0) {
       fetch = (x, y) => {
-        const byte = bytes[address(x, y) & 4095]!,
+        const byte = bytes[(((tmem + y * line) * 8 + (x >> 1)) ^ ((y & 1) * 4)) & 4095]!,
           n = x & 1 ? byte & 15 : byte >>> 4,
           i = n >>> 1,
           intensity = (i << 5) | (i << 2) | (i >>> 1);
         return rgba(intensity, intensity, intensity, (n & 1) * 255);
       };
     } else if (tile.format === 4 && tile.size <= 1) {
-      fetch = (x, y) => {
-        const byte = bytes[address(x, y) & 4095]!,
-          i = tile.size ? byte : (x & 1 ? byte & 15 : byte >>> 4) * 17;
-        return rgba(i, i, i, i);
-      };
+      fetch = tile.size
+        ? (x, y) => {
+            const i = bytes[(((tmem + y * line) * 8 + x) ^ ((y & 1) * 4)) & 4095]!;
+            return rgba(i, i, i, i);
+          }
+        : (x, y) => {
+            const byte = bytes[(((tmem + y * line) * 8 + (x >> 1)) ^ ((y & 1) * 4)) & 4095]!,
+              i = (x & 1 ? byte & 15 : byte >>> 4) * 17;
+            return rgba(i, i, i, i);
+          };
     } else if (tile.format === 2 && tile.size <= 1) {
       const palette = (tile.palette << 4) & 255;
-      fetch = (x, y) => {
-        const byte = bytes[address(x, y) & 4095]!,
-          i = tile.size ? byte : palette | (x & 1 ? byte & 15 : byte >>> 4);
-        return rgba(i, i, i, i);
-      };
+      fetch = tile.size
+        ? (x, y) => {
+            const i = bytes[(((tmem + y * line) * 8 + x) ^ ((y & 1) * 4)) & 4095]!;
+            return rgba(i, i, i, i);
+          }
+        : (x, y) => {
+            const byte = bytes[(((tmem + y * line) * 8 + (x >> 1)) ^ ((y & 1) * 4)) & 4095]!,
+              i = palette | (x & 1 ? byte & 15 : byte >>> 4);
+            return rgba(i, i, i, i);
+          };
     } else {
       fetch = () =>
         this.unsupported(
@@ -543,15 +596,20 @@ export class N64Texture {
       mirrorS = tile.mirrorS,
       mirrorT = tile.mirrorT,
       clampS = tile.clampS,
-      clampT = tile.clampT;
+      clampT = tile.clampT,
+      wrapS = makeCoordinateWrapper(limitS, maskS, mirrorS, clampS),
+      wrapT = makeCoordinateWrapper(limitT, maskT, mirrorT, clampT);
     if (!filtered) {
       return (s, t) => {
         const ss = floorS ? Math.floor(s * scaleS) : s * scaleS,
           tt = floorT ? Math.floor(t * scaleT) : t * scaleT;
-        return fetch(
-          tileCoordinate(Math.floor((ss - sl) / 32), limitS, maskS, mirrorS, clampS),
-          tileCoordinate(Math.floor((tt - tl) / 32), limitT, maskT, mirrorT, clampT),
-        );
+        if (!Number.isFinite(ss) || !Number.isFinite(tt)) {
+          return fetch(
+            tileCoordinate(Math.floor((ss - sl) / 32), limitS, maskS, mirrorS, clampS),
+            tileCoordinate(Math.floor((tt - tl) / 32), limitT, maskT, mirrorT, clampT),
+          );
+        }
+        return fetch(wrapS(Math.floor((ss - sl) / 32)), wrapT(Math.floor((tt - tl) / 32)));
       };
     }
     // Coordinates are integers here: callers floor S and T, and a shift above
@@ -575,89 +633,7 @@ export class N64Texture {
         c = fetch(x0, y1),
         wb = lower ? fx : 32 - fy,
         wc = lower ? fy : 32 - fx;
-      let packed = 0;
-      for (let shift = 24; shift >= 0; shift -= 8) {
-        const base = (a >>> shift) & 255;
-        packed |=
-          ((base * 32 +
-            (((b >>> shift) & 255) - base) * wb +
-            (((c >>> shift) & 255) - base) * wc +
-            16) >>
-            5) <<
-          shift;
-      }
-      return packed;
-    };
-    if (tile.format === 0 && tile.size === 2 && !(this.tlut & 2)) {
-      return this.prepareFilteredRgba16(tile, scaleS, scaleT, limitS, limitT, generic);
-    }
-    return generic;
-  }
-
-  /** The common filtered case, RGBA16, as one function: the coordinate wrap
-   * and the three TMEM fetches are inlined. Same arithmetic as the generic
-   * sampler; nonfinite coordinates take the generic path. */
-  private prepareFilteredRgba16(
-    tile: N64Tile,
-    scaleS: number,
-    scaleT: number,
-    limitS: number,
-    limitT: number,
-    generic: (s: number, t: number) => number,
-  ): (s: number, t: number) => number {
-    const bytes = this.bytes,
-      tmem = tile.tmem,
-      line = tile.line,
-      sl = tile.sl * 8,
-      tl = tile.tl * 8,
-      floorS = tile.shiftS <= 10,
-      floorT = tile.shiftT <= 10,
-      maskS = tile.maskS,
-      maskT = tile.maskT,
-      mirrorS = tile.mirrorS,
-      mirrorT = tile.mirrorT,
-      boundS = tile.clampS || maskS === 0,
-      boundT = tile.clampT || maskT === 0,
-      widthS = 1 << maskS,
-      widthT = 1 << maskT,
-      periodS = (mirrorS ? widthS * 2 : widthS) - 1,
-      periodT = (mirrorT ? widthT * 2 : widthT) - 1;
-    const wrapS = (value: number) => {
-      if (boundS) {
-        value = Math.max(0, Math.min(limitS, value));
-      }
-      if (maskS) {
-        value &= periodS;
-        if (mirrorS && value >= widthS) {
-          value = periodS - value;
-        }
-      }
-      return value;
-    };
-    const wrapT = (value: number) => {
-      if (boundT) {
-        value = Math.max(0, Math.min(limitT, value));
-      }
-      if (maskT) {
-        value &= periodT;
-        if (mirrorT && value >= widthT) {
-          value = periodT - value;
-        }
-      }
-      return value;
-    };
-    const texel = (x: number, y: number) => {
-      const a = ((tmem + y * line) * 8 + x * 2) ^ ((y & 1) * 4),
-        half = (bytes[a & 4095]! << 8) | bytes[(a + 1) & 4095]!,
-        r = half >>> 11,
-        g = (half >>> 6) & 31,
-        b = (half >>> 1) & 31;
-      return (
-        (((r << 3) | (r >>> 2)) << 24) |
-        (((g << 3) | (g >>> 2)) << 16) |
-        (((b << 3) | (b >>> 2)) << 8) |
-        ((half & 1) * 255)
-      );
+      return blendThree(a, b, c, wb, wc);
     };
     return (s, t) => {
       const ss = (floorS ? Math.floor(s * scaleS) : s * scaleS) - sl,
@@ -674,23 +650,12 @@ export class N64Texture {
         y0 = wrapT(y),
         y1 = wrapT(y + 1),
         lower = fx + fy < 32,
-        a = texel(lower ? x0 : x1, lower ? y0 : y1),
-        b = texel(x1, y0),
-        c = texel(x0, y1),
+        a = fetch(lower ? x0 : x1, lower ? y0 : y1),
+        b = fetch(x1, y0),
+        c = fetch(x0, y1),
         wb = lower ? fx : 32 - fy,
         wc = lower ? fy : 32 - fx;
-      let packed = 0;
-      for (let shift = 24; shift >= 0; shift -= 8) {
-        const base = (a >>> shift) & 255;
-        packed |=
-          ((base * 32 +
-            (((b >>> shift) & 255) - base) * wb +
-            (((c >>> shift) & 255) - base) * wc +
-            16) >>
-            5) <<
-          shift;
-      }
-      return packed;
+      return blendThree(a, b, c, wb, wc);
     };
   }
 

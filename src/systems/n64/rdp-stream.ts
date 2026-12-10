@@ -153,15 +153,56 @@ export class RdpStreamSink implements RdpSink {
   }
 }
 
+const scratchPlane = (lanes: number): RdpPlane => ({
+  value: new Array<number>(lanes).fill(0),
+  dx: new Array<number>(lanes).fill(0),
+  de: new Array<number>(lanes).fill(0),
+  dy: new Array<number>(lanes).fill(0),
+});
+const scratchShade = scratchPlane(4),
+  scratchTexture = scratchPlane(3),
+  scratchDepth = scratchPlane(1);
+const scratchTriangle: RdpTriangle = {
+  opcode: 0,
+  tile: 0,
+  level: 0,
+  leftMajor: false,
+  yh: 0,
+  ym: 0,
+  yl: 0,
+  xh: 0,
+  xm: 0,
+  xl: 0,
+  dxh: 0,
+  dxm: 0,
+  dxl: 0,
+};
+
 /** Replays a serialized task on an RDP whose RDRAM is a private mirror. */
 export function replayRdpFrame(frame: RdpFrame, display: N64Display, ram: Uint8Array): void {
   const n = frame.numbers;
   let i = 0;
-  const plane = (): RdpPlane => {
+  const fillPlane = (target: RdpPlane): RdpPlane => {
     const lanes = n[i++]!,
-      read = () => Array.from({ length: lanes }, () => n[i++]!);
-    return { value: read(), dx: read(), de: read(), dy: read() };
+      v = target.value,
+      dx = target.dx,
+      de = target.de,
+      dy = target.dy;
+    for (let lane = 0; lane < lanes; lane++) {
+      v[lane] = n[i++]!;
+    }
+    for (let lane = 0; lane < lanes; lane++) {
+      dx[lane] = n[i++]!;
+    }
+    for (let lane = 0; lane < lanes; lane++) {
+      de[lane] = n[i++]!;
+    }
+    for (let lane = 0; lane < lanes; lane++) {
+      dy[lane] = n[i++]!;
+    }
+    return target;
   };
+  const t = scratchTriangle;
   while (i < n.length) {
     const kind = n[i++];
     if (kind === command) {
@@ -175,30 +216,22 @@ export function replayRdpFrame(frame: RdpFrame, display: N64Display, ram: Uint8A
       i += 3;
     } else if (kind === triangleRecord) {
       const opcode = n[i++]!;
-      const t: RdpTriangle = {
-        opcode,
-        tile: n[i++]!,
-        level: n[i++]!,
-        leftMajor: n[i++] === 1,
-        yh: n[i++]!,
-        ym: n[i++]!,
-        yl: n[i++]!,
-        xh: n[i++]!,
-        xm: n[i++]!,
-        xl: n[i++]!,
-        dxh: n[i++]!,
-        dxm: n[i++]!,
-        dxl: n[i++]!,
-      };
-      if (opcode & 4) {
-        t.shade = plane();
-      }
-      if (opcode & 2) {
-        t.texture = plane();
-      }
-      if (opcode & 1) {
-        t.depth = plane();
-      }
+      t.opcode = opcode;
+      t.tile = n[i++]!;
+      t.level = n[i++]!;
+      t.leftMajor = n[i++] === 1;
+      t.yh = n[i++]!;
+      t.ym = n[i++]!;
+      t.yl = n[i++]!;
+      t.xh = n[i++]!;
+      t.xm = n[i++]!;
+      t.xl = n[i++]!;
+      t.dxh = n[i++]!;
+      t.dxm = n[i++]!;
+      t.dxl = n[i++]!;
+      t.shade = opcode & 4 ? fillPlane(scratchShade) : undefined;
+      t.texture = opcode & 2 ? fillPlane(scratchTexture) : undefined;
+      t.depth = opcode & 1 ? fillPlane(scratchDepth) : undefined;
       display.submitTriangle(t);
     } else {
       throw new Error('The RDP stream is malformed.');

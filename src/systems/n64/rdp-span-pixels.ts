@@ -4,7 +4,7 @@ import type { N64PixelPipeline, RdpPixelState } from './rdp-pixels.js';
 import type { RdpSpan } from './rdp-triangle.js';
 import type { N64Texture } from './texture.js';
 
-const clamp = (value: number) => Math.max(0, Math.min(255, Math.floor(value)));
+const clamp = (value: number) => (value <= 0 ? 0 : value >= 255 ? 255 : value | 0);
 
 /** A synchronous draw's immutable register decode and reusable registers.
  * Framebuffer/depth reads stay ordered per pixel; no deferred RDRAM writes.
@@ -151,6 +151,13 @@ export class PreparedRdpPixels {
       force = (low & 0x4000) !== 0,
       destination = (low >>> 8) & 3,
       badFormat = image.format !== 0 || image.size < 2,
+      rowInRange =
+        !badFormat &&
+        rowAddress + left * bytes >= 0 &&
+        rowAddress + right * bytes <= ram.byteLength &&
+        (rowAddress & (bytes - 1)) === 0,
+      hasSample1 = this.sample1 !== undefined,
+      usesNoise = this.combine.usesNoise,
       // log2(delta Z) is stored in the depth word's low and hidden bits.
       exponent = Math.min(15, Math.floor(Math.log2(dz)));
     for (let x = left; x < right; x++) {
@@ -158,13 +165,21 @@ export class PreparedRdpPixels {
       if (!coverage) {
         continue;
       }
-      if (badFormat) {
-        this.unsupported('rdp-color-format', 'Drawing currently requires RGBA16 or RGBA32 output.');
-      }
       const address = rowAddress + x * bytes,
         offset = x * 8;
-      if (address < 0 || address + bytes > ram.byteLength || address % bytes) {
-        this.unsupported('rdp-framebuffer', 'A drawn pixel exceeds or misaligns its color image.');
+      if (!rowInRange) {
+        if (badFormat) {
+          this.unsupported(
+            'rdp-color-format',
+            'Drawing currently requires RGBA16 or RGBA32 output.',
+          );
+        }
+        if (address < 0 || address + bytes > ram.byteLength || address % bytes) {
+          this.unsupported(
+            'rdp-framebuffer',
+            'A drawn pixel exceeds or misaligns its color image.',
+          );
+        }
       }
       let texel = 0,
         texel1 = 0;
@@ -176,9 +191,11 @@ export class PreparedRdpPixels {
           s = rdpPerspectiveCoordinate(s, w);
           t = rdpPerspectiveCoordinate(t, w);
         }
-        texel = this.sample(Math.floor(s), Math.floor(t));
-        if (this.sample1) {
-          texel1 = this.sample1(Math.floor(s), Math.floor(t));
+        const fs = Math.floor(s),
+          ft = Math.floor(t);
+        texel = this.sample(fs, ft);
+        if (hasSample1) {
+          texel1 = this.sample1!(fs, ft);
         }
       }
       if (this.copy) {
@@ -198,12 +215,23 @@ export class PreparedRdpPixels {
         }
         out[3] = this.combine.evaluateDirectAlpha(texel & 255, clamp(values[offset + 3]!));
       } else {
-        for (let c = 0; c < 4; c++) {
-          sources[4 + c] = (texel >>> (24 - c * 8)) & 255;
-          sources[12 + c] = clamp(values[offset + c]!);
-          sources[23 + c] = (texel1 >>> (24 - c * 8)) & 255;
+        sources[4] = texel >>> 24;
+        sources[5] = (texel >>> 16) & 255;
+        sources[6] = (texel >>> 8) & 255;
+        sources[7] = texel & 255;
+        sources[12] = clamp(values[offset]!);
+        sources[13] = clamp(values[offset + 1]!);
+        sources[14] = clamp(values[offset + 2]!);
+        sources[15] = clamp(values[offset + 3]!);
+        if (hasSample1) {
+          sources[23] = texel1 >>> 24;
+          sources[24] = (texel1 >>> 16) & 255;
+          sources[25] = (texel1 >>> 8) & 255;
+          sources[26] = texel1 & 255;
         }
-        sources[27] = rdpNoise(x, span.y);
+        if (usesNoise) {
+          sources[27] = rdpNoise(x, span.y);
+        }
         this.combine.evaluate();
       }
       if (low & 1 && out[3]! < blend[11]!) {

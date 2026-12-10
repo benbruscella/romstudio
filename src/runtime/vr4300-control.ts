@@ -113,19 +113,22 @@ export class Vr4300Control {
 
   advance(cpuCycles: number): void {
     const total = this.halfCycle + cpuCycles;
-    const counts = Math.floor(total / 2);
-    this.halfCycle = total % 2;
-    const previous = this.registers[9]!;
-    this.registers[9] = previous + counts;
-    const untilCompare = (this.registers[11]! - previous) >>> 0;
+    const counts = total <= 0x7fffffff ? total >>> 1 : Math.floor(total / 2);
+    this.halfCycle = total & 1;
+    const regs = this.registers;
+    const previous = regs[9]!;
+    regs[9] = previous + counts;
+    const untilCompare = (regs[11]! - previous) >>> 0;
     if (untilCompare > 0 && untilCompare <= counts) {
-      this.registers[13] = this.registers[13]! | 0x8000;
+      regs[13] = regs[13]! | 0x8000;
     }
-    const wired = this.registers[6]!;
-    if (wired < 32) {
+    const wired = regs[6]!;
+    if (wired === 0) {
+      regs[1] = (regs[1]! - cpuCycles) & 31;
+    } else if (wired < 32) {
       const range = 32 - wired;
-      const next = this.registers[1]! - cpuCycles;
-      this.registers[1] = wired + ((((next - wired) % range) + range) % range);
+      const next = regs[1]! - cpuCycles;
+      regs[1] = wired + ((((next - wired) % range) + range) % range);
     }
   }
   ticksUntilCompare(): number {

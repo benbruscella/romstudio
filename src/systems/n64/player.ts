@@ -177,12 +177,12 @@ export class N64Player {
     const deadline = performance.now() + milliseconds;
     try {
       let loops = 0;
-      let checkAt = initial + 256;
+      let checkAt = initial + 4096;
       while (!this.gap && loops++ < 100000) {
         // A local RSP batch can cover hundreds of guest ticks in one loop.
         // Bound host yields by elapsed guest work, not dispatch count.
         if (s.ticks >= checkAt) {
-          checkAt = s.ticks + 256;
+          checkAt = s.ticks + 4096;
           if (performance.now() >= deadline) {
             break;
           }
@@ -190,7 +190,7 @@ export class N64Player {
         if ((this.idleAddresses && !this.idleAddresses.has(s.cpu.pc)) || !s.advanceIdle()) {
           if (
             !this.blocks ||
-            !s.runBlocks(this.blocks, this.blockWords, this.blockRam, this.idleAddresses, 256)
+            !s.runBlocks(this.blocks, this.blockWords, this.blockRam, this.idleAddresses, 4096)
           ) {
             s.step(this.cpu);
           }

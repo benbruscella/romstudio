@@ -268,7 +268,11 @@ function draw(pixels: Uint8Array, width?: number, height?: number): void {
     canvas.height = height;
   }
   context!.putImageData(
-    new ImageData(Uint8ClampedArray.from(pixels), canvas.width, canvas.height),
+    new ImageData(
+      new Uint8ClampedArray(pixels.buffer as ArrayBuffer, pixels.byteOffset, pixels.byteLength),
+      canvas.width,
+      canvas.height,
+    ),
     0,
     0,
   );

@@ -1,4 +1,4 @@
-import type { N64WebTitle } from '../../../../systems/n64/web/protocol.js';
+import { n64StandardActions, type N64WebTitle } from '../../../../systems/n64/web/protocol.js';
 
 export const title: N64WebTitle = {
   id: 'sm64',
@@ -6,17 +6,7 @@ export const title: N64WebTitle = {
   eyebrow: 'NINTENDO 64 / EUROPE',
   description:
     'Start at Mario’s original title screen. Press Enter to start, choose your language, then select a save file. This N64 recovery is still being tested.',
-  actions: [
-    { code: 'Enter', label: 'Enter · Start' },
-    { code: 'Space', label: 'Space · A' },
-    { code: 'KeyX', label: 'X · B' },
-    { code: 'ShiftLeft', label: 'Left Shift · Z' },
-    { code: 'ShiftRight', label: 'Right Shift · R' },
-    { code: 'KeyI', label: 'I · C↑' },
-    { code: 'KeyJ', label: 'J · C←' },
-    { code: 'KeyK', label: 'K · C↓' },
-    { code: 'KeyL', label: 'L · C→' },
-  ],
+  actions: n64StandardActions,
   help: [
     'Arrows: analog stick / move the menu hand.',
     'Enter: Start / pause. Space or Z: A / jump. X: B.',
