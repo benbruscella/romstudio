@@ -147,6 +147,7 @@ export const n64WebModules: readonly string[] = [
     'player',
     'fast3d',
     'aspmain',
+    'n-aspmain',
     'rdp-stream',
   ].map((name) => 'systems/n64/' + name),
   ...['app', 'worker', 'rdp-worker', 'protocol', 'desk'].map((name) => 'systems/n64/web/' + name),

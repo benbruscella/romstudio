@@ -98,14 +98,20 @@ export class ObservationIndex {
       throw new Error('Invalid source page.');
     }
     if (!this.sources.has(sourceFile)) {
+      const candidates = sourceFile.startsWith('pages/')
+        ? [sourceFile.slice(0, -3) + '.js', sourceFile]
+        : [sourceFile];
       this.sources.set(
         sourceFile,
-        this.request(this.directory + sourceFile).then(async (response) => {
-          if (!response.ok) {
-            throw new Error('The generated source page is unavailable.');
+        (async () => {
+          for (const candidate of candidates) {
+            const response = await this.request(this.directory + candidate);
+            if (response.ok) {
+              return response.text();
+            }
           }
-          return response.text();
-        }),
+          throw new Error('The generated source page is unavailable.');
+        })(),
       );
     }
     return instructionTypeScript(await this.sources.get(sourceFile)!, address, opcode);

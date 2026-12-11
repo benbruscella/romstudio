@@ -237,14 +237,18 @@ export async function codeExplorer(directory: string): Promise<HTMLElement> {
         throw new Error('Invalid source page.');
       }
       if (!sources.has(file)) {
+        const candidates = file.startsWith('pages/') ? [file.slice(0, -3) + '.js', file] : [file];
         sources.set(
           file,
-          fetch(directory + file).then(async (response) => {
-            if (!response.ok) {
-              throw new Error('The generated source page is unavailable.');
+          (async () => {
+            for (const candidate of candidates) {
+              const response = await fetch(directory + candidate);
+              if (response.ok) {
+                return response.text();
+              }
             }
-            return response.text();
-          }),
+            throw new Error('The generated source page is unavailable.');
+          })(),
         );
       }
       const source = await sources.get(file)!;

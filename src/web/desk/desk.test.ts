@@ -57,6 +57,21 @@ test('paged observations are found by binary search, including across a page edg
   assert.ok(requested.length <= 4, 'only the pages a search needs are fetched');
 });
 
+test('generated source lookup reads pages/*.js when runtime pages omit duplicate .ts files', async () => {
+  const files: Record<string, string> = {
+    'd/observed-source.json': JSON.stringify({ mappings: [] }),
+    'd/pages/8000.js': 'function at_8000_78(s) {\n  // $8000 SEI\n}\n',
+    'd/pages/9000.ts': 'function at_9000_ea(s: unknown) {\n  // $9000 NOP\n}\n',
+  };
+  const request = (async (url: string) =>
+    url in files
+      ? new Response(files[url])
+      : new Response('missing', { status: 404 })) as typeof fetch;
+  const index = await ObservationIndex.load('d/', request);
+  assert.match(await index.generated(0x8000, 0x78, 'pages/8000.ts'), /function at_8000_78/);
+  assert.match(await index.generated(0x9000, 0xea, 'pages/9000.ts'), /function at_9000_ea/);
+});
+
 test('media identification: exact hash, other release by header or name, unknown', () => {
   const known = [
     {

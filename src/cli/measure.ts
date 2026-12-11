@@ -642,7 +642,12 @@ export async function measurePlay(options: MeasureOptions): Promise<MeasureResul
     await chrome.stop();
     web.server.closeAllConnections();
     web.server.close();
-    await rm(chrome.profile, { recursive: true, force: true });
+    await rm(chrome.profile, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    }).catch(() => {});
   }
 }
 
