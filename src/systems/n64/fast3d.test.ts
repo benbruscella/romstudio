@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   Fast3dTasks,
   f3dexNonMicrocode,
+  f3dlpRejMicrocode,
   f3dex2Microcode,
   fnv1a,
   type GraphicsMicrocode,
@@ -416,4 +417,41 @@ test('F3DEX.NoN decodes 32-slot vertex loads, TRI1/TRI2/QUAD indices × 2, and s
   assert.equal(tasks.runList(0x1000), true, tasks.stats.lastFallback);
   // Both triangles survive unclipped despite vertex 20 having z = -2 < -w.
   assert.equal(sink.triangles.length, 2);
+});
+
+test('F3DLP.Rej supports 80 vertex slots, rejects out-of-box triangles, and omits perspective', () => {
+  const b = scene();
+  // Enable texture and G_TP_PERSP in otherHigh; F3DLP.Rej still outputs affine W = 32768.
+  b.command(0xbb000001, 0x80008000).command(0xba001301, 0x00080000);
+  // Perspective-like projection matrix that sets W = 2 + z (so W differs across vertices).
+  b.matrix(0x2000, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 2], 1 | 2);
+  // 4 vertices at $3000: (0,0,0), (1,0,1), (0,1,0) inside box, and (5,0,0) outside r=1 box.
+  [
+    [0, 0, 0, 255, 0, 0],
+    [1, 0, 1, 0, 255, 0],
+    [0, 1, 0, 0, 0, 255],
+    [5, 0, 0, 255, 255, 255],
+  ].forEach(([x, y, z, r, g, bl], i) => {
+    const o = 0x3000 + i * 16;
+    b.view.setInt16(o, x!, false);
+    b.view.setInt16(o + 2, y!, false);
+    b.view.setInt16(o + 4, z!, false);
+    b.view.setInt16(o + 8, i * 64, false);
+    b.view.setInt16(o + 10, i * 32, false);
+    b.ram.set([r!, g!, bl!, 255], o + 12);
+  });
+  // Load 4 vertices into slot 70 (v0 * 2 = 140 = 0x8c, count = 4 << 10).
+  b.command(0x048c103f, 0x3000)
+    // Draw triangle (70,71,72) [accepted] and (70,73,72) [rejected: x=5 > r*w=2].
+    .command(0xb18c8e90, 0x008c9290)
+    .command(0xb8000000, 0);
+  const sink = new RecordingSink();
+  const tasks = new Fast3dTasks(b.ram, sink, f3dlpRejMicrocode);
+  assert.equal(tasks.runList(0x1000), true, tasks.stats.lastFallback);
+  assert.equal(sink.triangles.length, 1);
+  // Non-perspective: W plane is constant 32768 with zero gradients.
+  const tex = sink.triangles[0]!.texture!;
+  assert.ok(Math.abs(tex.value[2]! - 32768) < 1e-6);
+  assert.ok(Math.abs(tex.dx[2]!) < 1e-6);
+  assert.ok(Math.abs(tex.dy[2]!) < 1e-6);
 });

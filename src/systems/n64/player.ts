@@ -11,6 +11,7 @@ import {
   Fast3dTasks,
   fast3dMicrocode,
   f3dexNonMicrocode,
+  f3dlpRejMicrocode,
   f3dex2Microcode,
 } from './fast3d.js';
 import { AspMainTasks } from './aspmain.js';
@@ -101,6 +102,7 @@ export class N64Player {
         : new DisplaySink(memory.display);
     const graphics = new Fast3dTasks(memory.ram.bytes, sink, fast3dMicrocode),
       f3dexNon = new Fast3dTasks(memory.ram.bytes, sink, f3dexNonMicrocode),
+      f3dlpRej = new Fast3dTasks(memory.ram.bytes, sink, f3dlpRejMicrocode),
       f3dex2 = new Fast3dTasks(memory.ram.bytes, sink, f3dex2Microcode),
       audio = new AspMainTasks(memory.ram.bytes, this.system.rsp.vector),
       nAudio = new NAspMainTasks(memory.ram.bytes, this.system.rsp.vector);
@@ -109,7 +111,7 @@ export class N64Player {
     this.system.enableTaskHandler((dmem) => {
       const type = dmem.getUint32(0xfc0, false);
       if (type === 1) {
-        return graphics.run(dmem) || f3dexNon.run(dmem) || f3dex2.start(dmem);
+        return graphics.run(dmem) || f3dexNon.run(dmem) || f3dlpRej.run(dmem) || f3dex2.start(dmem);
       }
       return type === 2 && (audio.run(dmem) || nAudio.run(dmem));
     });
