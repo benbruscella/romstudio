@@ -21,6 +21,7 @@ export interface CatalogGame {
   /** Checked structured routines (issue #10), shown in Learn beside the code explorer. */
   structuredRoutines?: string;
   image?: string;
+  controls?: string;
   exportId?: string;
   learning: string;
   media: { name: string; sha256: string; bytes: number; asset: string }[];
@@ -78,6 +79,7 @@ export async function buildSite(
       runnable: false,
       experimental: true,
       status: 'Not built yet',
+      ...(installed?.controls ? { controls: installed.controls } : {}),
       learning: `learning/${key}.json`,
       media: [],
       identities: recipe.media.map((medium) => ({ name: medium.name, sha256: medium.sha256 })),
@@ -242,16 +244,20 @@ export async function buildSite(
   }
   const catalog = {
     systems: [
-      { id: 'c64', name: 'Commodore 64', description: 'Disks, sprites and the SID.' },
-      {
-        id: 'nes',
-        name: 'Nintendo Entertainment System',
-        description: 'Cartridges, tiles and a serial controller.',
-      },
       {
         id: 'n64',
         name: 'Nintendo 64',
-        description: 'MIPS instructions, signal processing and 3D worlds.',
+        description: '64-bit MIPS VR4300, RSP microcode, and 3D worlds.',
+      },
+      {
+        id: 'nes',
+        name: 'Nintendo Entertainment System',
+        description: 'Ricoh 6502 cartridges, PPU tiles, and 2A07/2A03 audio.',
+      },
+      {
+        id: 'c64',
+        name: 'Commodore 64',
+        description: 'MOS 6510 disks, VIC-II sprites, and the SID synthesizer.',
       },
     ],
     games,
