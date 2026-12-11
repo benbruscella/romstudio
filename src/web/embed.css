@@ -1,8 +1,9 @@
 /* The library supplies navigation. The embedded player gives the viewport to
-   the original screen and keeps transport controls immediately alongside it. */
+   the original screen and keeps transport controls in a clean docked panel. */
 body.embedded {
   height: 100dvh;
   overflow: hidden;
+  background: var(--bg);
 }
 .embedded > header,
 .embedded main > .heading,
@@ -14,13 +15,13 @@ body.embedded {
   width: 100%;
   height: 100dvh;
   margin: 0;
-  padding: 8px;
+  padding: 10px;
 }
 .embedded .layout {
   height: 100%;
   min-height: 0;
-  grid-template-columns: minmax(0, 1fr) 230px;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) 268px;
+  gap: 12px;
   align-items: stretch;
 }
 .embedded #game {
@@ -28,8 +29,9 @@ body.embedded {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border: 0;
-  border-radius: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: none;
 }
 .embedded .screen-frame {
   flex: 1;
@@ -39,6 +41,7 @@ body.embedded {
   align-items: center;
   justify-content: center;
   container-type: size;
+  background: #000;
 }
 .embedded canvas {
   width: 100%;
@@ -56,18 +59,19 @@ body.embedded {
   }
 }
 .embedded .game-actions {
-  padding: 7px;
-  gap: 5px;
+  padding: 8px 10px;
+  gap: 6px;
   flex-shrink: 0;
 }
 .embedded .game-actions button {
-  padding: 6px 8px;
-  font-size: 11px;
+  padding: 6px 9px;
+  font-size: 11.5px;
 }
 .embedded aside {
-  padding: 0 2px 0 0;
+  padding: 14px;
   min-height: 0;
   overflow: auto;
+  border-radius: 10px;
 }
 .embedded aside > .eyebrow,
 .embedded aside > h2,
@@ -76,34 +80,35 @@ body.embedded {
 }
 .embedded aside > #status {
   display: inline-flex;
-  margin-bottom: 10px;
-  padding: 5px 9px;
+  margin-bottom: 12px;
+  padding: 5px 10px;
   font-size: 11px;
 }
 .embedded .transport button {
-  padding: 10px;
+  padding: 9px 10px;
+  font-size: 13px;
 }
 .embedded .example {
   font-size: 12px;
 }
 .embedded .speed {
-  margin: 14px 0 16px;
+  margin: 14px 0;
 }
 .embedded .sound {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
   gap: 8px;
 }
 .embedded .sound span {
-  font-size: 10px;
+  font-size: 10.5px;
 }
 .embedded .help {
-  padding-top: 10px;
+  padding-top: 12px;
 }
 .embedded .help h3 {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .embedded details {
-  padding: 11px 0;
+  padding: 10px 0;
 }
 .embedded .outcome {
   padding: 22px 18px;
@@ -111,7 +116,7 @@ body.embedded {
 .embedded .outcome strong {
   font-size: 24px;
 }
-@media (max-width: 700px) {
+@media (max-width: 760px) {
   body.embedded {
     height: auto;
     overflow: auto;
@@ -140,7 +145,8 @@ body.embedded {
     z-index: 10;
     background: var(--bg);
     padding: 4px;
-    border-radius: 6px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
   }
   .embedded .touch {
     margin: 5px 0;
