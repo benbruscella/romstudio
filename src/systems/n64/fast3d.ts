@@ -26,6 +26,12 @@ export interface GraphicsMicrocode {
   readonly dialect: 'fast3d' | 'f3dex' | 'f3dex2';
   /** F3DEX.NoN omits near-plane clipping (clamping behind-near Z instead). */
   readonly noNearClip?: boolean;
+  /** F3DLP.Rej / F3DLX.Rej reject triangles outside the guard box instead of clipping. */
+  readonly reject?: boolean;
+  /** F3DLP.Rej omits perspective-corrected texture interpolation. */
+  readonly noPerspective?: boolean;
+  /** Vertex buffer capacity (defaults to 16 for Fast3D, 32 for F3DEX/F3DEX2). */
+  readonly slots?: number;
   readonly textBytes: number;
   readonly text: number;
   readonly dataBytes: number;
@@ -55,6 +61,19 @@ export const f3dexNonMicrocode: GraphicsMicrocode = {
   text: 0x8ea38ce6,
   dataBytes: 0x800,
   data: 0xd733f953,
+};
+
+/** "RSP Gfx ucode F3DLP.Rej     1.21 Yoshitaka Yasumoto Nintendo." (Quake 64). */
+export const f3dlpRejMicrocode: GraphicsMicrocode = {
+  name: 'F3DLP.Rej 1.21',
+  dialect: 'f3dex',
+  slots: 80,
+  reject: true,
+  noPerspective: true,
+  textBytes: 0x1000,
+  text: 0xfee6bf7e,
+  dataBytes: 0x800,
+  data: 0xa1200a56,
 };
 
 /** "RSP Gfx ucode F3DEX fifo 2.07 Yoshitaka Yasumoto 1998" (Donkey Kong 64). */
@@ -117,11 +136,10 @@ const PX = 0,
   PW = 9,
   projected = 10;
 
-// Fast3D keeps ten display-list returns and ten matrices; F3DEX2 eighteen
-// returns, and a matrix stack in RDRAM bounded here at 32.
+// Fast3D keeps ten display-list returns and ten matrices; F3DEX/F3DEX2 eighteen
+// returns, and F3DEX2 keeps a matrix stack in RDRAM bounded here at 32.
 const displayListDepth = 10,
-  f3dex2DisplayListDepth = 18,
-  vertexSlots = 32;
+  f3dex2DisplayListDepth = 18;
 
 /** F3DEX2 geometry-mode bits as the Fast3D bits this file tests. LOD and
  * clipping flags change nothing here; clipping always runs. */
@@ -204,7 +222,7 @@ export class Fast3dTasks {
   private lightsDirty = true;
   private fogMultiplier = 0;
   private fogOffset = 0;
-  private readonly vertices = new Float64Array(vertexSlots * attributes);
+  private readonly vertices: Float64Array;
   /** F3DEX2: the geometry word in its own encoding, and RDPHALF_1. */
   private geometryRaw = 0;
   private rdpHalf1 = 0;
@@ -229,7 +247,8 @@ export class Fast3dTasks {
     private readonly microcode: GraphicsMicrocode = fast3dMicrocode,
   ) {
     this.view = new DataView(ram.buffer, ram.byteOffset, ram.byteLength);
-    this.slots = microcode.dialect === 'fast3d' ? 16 : 32;
+    this.slots = microcode.slots ?? (microcode.dialect === 'fast3d' ? 16 : 32);
+    this.vertices = new Float64Array(this.slots * attributes);
     this.matrixDepth = microcode.dialect === 'f3dex2' ? 32 : 10;
   }
 
@@ -1217,6 +1236,14 @@ export class Fast3dTasks {
         }
       }
     }
+    if (this.microcode.reject) {
+      if (this.rejected(3)) {
+        return;
+      }
+      this.project(polygon, 3);
+      this.setup(0, 1, 2);
+      return;
+    }
     const count = this.clip(3);
     if (count < 3) {
       return;
@@ -1225,6 +1252,24 @@ export class Fast3dTasks {
     for (let i = 1; i + 1 < count; i++) {
       this.setup(0, i, i + 1);
     }
+  }
+
+  /** Rejection microcodes (F3DLP.Rej / F3DLX.Rej) drop any triangle with a
+   * vertex behind the eye, past the far plane, or outside the guard box. */
+  private rejected(count: number): boolean {
+    const r = this.clipRatio,
+      v = this.polygon;
+    for (let i = 0; i < count; i++) {
+      const o = i * attributes,
+        x = v[o + X]!,
+        y = v[o + Y]!,
+        z = v[o + Z]!,
+        w = v[o + W]!;
+      if (w <= 0 || z < -w || z > w || x < -r * w || x > r * w || y < -r * w || y > r * w) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Fast3D's clipper: the polygon is clipped against six planes in the
@@ -1428,7 +1473,7 @@ export class Fast3dTasks {
       );
     }
     if (texture) {
-      const perspective = (this.otherHigh & 0x80000) !== 0,
+      const perspective = !this.microcode.noPerspective && (this.otherHigh & 0x80000) !== 0,
         nearest = Math.min(p[ht + PW]!, p[mt + PW]!, p[lt + PW]!);
       triangle.texture = plane(
         [ht, mt, lt].map((v) => {

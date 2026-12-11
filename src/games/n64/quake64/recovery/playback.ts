@@ -15,7 +15,7 @@ export type PlaybackRecord = N64PlaybackRecord;
 export type Quake64PlaybackOptions = N64PlaybackOptions;
 
 const TITLE_FULL_SYNCS = 145;
-const OPENING_FULL_SYNCS = 265;
+const OPENING_FULL_SYNCS = 228;
 
 /** Skip the Controller Pak warning once it settles so boot lands cleanly on the
  * Main menu after the legal screen fades out. */
@@ -31,19 +31,19 @@ function quake64BootToTitleControls(system: N64System): void {
 }
 
 /** From the Main menu, select New Game → Normal → Do Not Use Pak to enter
- * E1M1 (The Slipgate Complex) in 3D. */
+ * E1M1 (The Slipgate Complex) in 3D, exercising both F3DEX.NoN and F3DLP.Rej. */
 export function quake64OpeningControls(system: N64System): void {
   const pad = system.memory.serial;
   pad.onControllerRead = () => {
     pad.buttons = pad.stickX = pad.stickY = 0;
     const sync = system.memory.display.fullSyncs;
     if (
-      (sync >= TITLE_FULL_SYNCS + 10 && sync <= TITLE_FULL_SYNCS + 12) ||
-      (sync >= TITLE_FULL_SYNCS + 30 && sync <= TITLE_FULL_SYNCS + 32) ||
-      (sync >= TITLE_FULL_SYNCS + 80 && sync <= TITLE_FULL_SYNCS + 82)
+      (sync >= TITLE_FULL_SYNCS + 2 && sync <= TITLE_FULL_SYNCS + 5) ||
+      (sync >= TITLE_FULL_SYNCS + 38 && sync <= TITLE_FULL_SYNCS + 41) ||
+      (sync >= TITLE_FULL_SYNCS + 64 && sync <= TITLE_FULL_SYNCS + 67)
     ) {
       pad.buttons = 0x8000; // A
-    } else if (sync >= TITLE_FULL_SYNCS + 65 && sync <= TITLE_FULL_SYNCS + 67) {
+    } else if (sync >= TITLE_FULL_SYNCS + 52 && sync <= TITLE_FULL_SYNCS + 55) {
       pad.stickY = -80; // Down to "Do Not Use Pak"
     }
   };
@@ -83,6 +83,8 @@ export function prepareQuake64Playback(options: Quake64PlaybackOptions = {}) {
       openingControls: quake64OpeningControls,
       openingProgress:
         'Selecting New Game, Normal skill, and Do Not Use Pak into The Slipgate Complex…',
+      onOpeningSync: (system, recovery) =>
+        recovery.includeRspMemory(system.memory.signal.memory.subarray(4096)),
       replayProgress: (cpu, rsp) =>
         `Replaying Main menu into 3D level using ${cpu} static CPU and ${rsp} RSP instruction variants…`,
     },
