@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ObservationIndex, symbolAt, sourcePageFor } from './observations.js';
 import { parseDeskAddress } from './panel.js';
-import { identifyMedia } from '../library/identify.js';
+import { identifyMedia, n64CanonicalBytes } from '../library/identify.js';
 import type { DeskSymbol } from './types.js';
 
 const symbols: DeskSymbol[] = [
@@ -103,6 +103,14 @@ test('media identification: exact hash, other release by header or name, unknown
     [swapped[i], swapped[i + 1]] = [rom[i + 1]!, rom[i]!];
   }
   assert.equal(identifyMedia('y.v64', swapped, 'dd', known).hint, 'SUPER MARIO 64');
+  // Byte-swapped (.v64) matches the same cartridge via canonical SHA-256.
+  const canonicalKnown = [{ ...known[0]!, canonicalSha256: 'canon-aa' }];
+  assert.deepEqual(n64CanonicalBytes(swapped), rom);
+  assert.equal(n64CanonicalBytes(rom), undefined);
+  assert.equal(
+    identifyMedia('nus-nsmp-0.u1', swapped, 'dd', canonicalKnown, 'canon-aa').kind,
+    'exact',
+  );
   assert.equal(
     identifyMedia('Lemmings (side A).d64', new Uint8Array(10), 'ee', known).kind,
     'other-release',

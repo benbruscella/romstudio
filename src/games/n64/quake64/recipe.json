@@ -1,0 +1,35 @@
+{
+  "id": "quake64-us-revision-0",
+  "version": 1,
+  "title": "Quake 64 — USA",
+  "system": "n64",
+  "timing": "n64-ntsc",
+  "mediaDirectory": "roms/n64/quake64",
+  "media": [
+    {
+      "name": "nus-nqke-0.u1",
+      "role": "rom",
+      "sha256": "cdf5c6e86c5b4099286a8e7c8c55c22a14428c9d8f4fe5509218915669b37217"
+    }
+  ],
+  "cartridge": {
+    "bytes": 12582912,
+    "byteOrder": "byte-swapped-16",
+    "gameCode": "NQKE",
+    "revision": 0,
+    "canonicalSha256": "ce43bcb4c11975f0e1720d7617c05bf23f420b1f76ab115ff52ba7344594a4bc",
+    "canonicalSha1": "25a7fe0342490d3c23328040bb34f8748995537a",
+    "cic": "6102",
+    "bootCodeCrc32": "90bb6cb5"
+  },
+  "hardware": {
+    "rdramBytes": 4194304,
+    "tvType": "NTSC",
+    "eepromBytes": 0
+  },
+  "launch": {
+    "entryPoint": 2147484672,
+    "entryRomOffset": 4096
+  },
+  "status": "v0.1-target-under-development"
+}

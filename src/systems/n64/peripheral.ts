@@ -59,15 +59,18 @@ export class N64Peripheral {
     }
     const ram = this.registers[0]!,
       cartridge = this.registers[1]!,
-      length = (word & 0xffffff) + 1;
-    if (ram % 8 !== 0 || length % 2 !== 0) {
+      rawLength = (word & 0xffffff) + 1;
+    if (ram % 8 !== 0) {
       throw new Vr4300Gap(
         'pi-alignment',
         0,
         ram,
-        'Unaligned PI transfer behavior is not implemented.',
+        'Unaligned PI RDRAM transfer behavior is not implemented.',
       );
     }
+    // Hardware rounds a one-byte PI_WR_LEN=0 transfer up to two bytes; longer
+    // odd lengths on 8-byte-aligned RDRAM copy the exact byte count.
+    const length = rawLength === 1 ? 2 : rawLength;
     if (
       ram + length > this.ram.length ||
       cartridge < 0x10000000 ||
@@ -80,7 +83,7 @@ export class N64Peripheral {
         'PI transfer exceeds the installed ROM or RDRAM.',
       );
     }
-    this.active = { ram, cartridge, length, remaining: 8 + length / 2 };
+    this.active = { ram, cartridge, length, remaining: 8 + Math.ceil(length / 2) };
   }
 
   advance(ticks: number): void {
@@ -100,8 +103,9 @@ export class N64Peripheral {
       ),
       active.ram,
     );
-    this.registers[0] = active.ram + active.length;
-    this.registers[1] = active.cartridge + active.length;
+    const step = (active.length + 1) & ~1;
+    this.registers[0] = active.ram + step;
+    this.registers[1] = active.cartridge + step;
     this.transfers.push({ ram: active.ram, cartridge: active.cartridge, length: active.length });
     this.active = undefined;
     this.interrupt(true);

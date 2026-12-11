@@ -13,6 +13,7 @@ interface RecipeMatch {
   system: string;
   role: string;
   sha256: string;
+  canonicalSha256?: string;
 }
 export interface Identification {
   path: string;
@@ -45,14 +46,27 @@ export function identifyBytes(
     details: {},
   };
   if (n64ByteOrder(bytes)) {
-    const cartridge = readN64Rom(bytes);
+    const cartridge = readN64Rom(bytes),
+      canonicalSha256 = sha256(cartridge.rom);
     result.format = 'n64-cartridge';
     result.systems = ['n64'];
     result.details = {
       ...cartridge.header,
       byteOrder: cartridge.byteOrder,
-      canonicalSha256: sha256(cartridge.rom),
+      canonicalSha256,
     };
+    if (!matches.length) {
+      for (const item of known) {
+        if (item.canonicalSha256 === canonicalSha256) {
+          matches.push(item);
+        }
+      }
+      if (matches.length) {
+        result.evidence.push(
+          'Exact canonical big-endian SHA-256 match to the listed N64 recipe (same cartridge in a different byte order).',
+        );
+      }
+    }
     result.evidence.push(
       'N64 cartridge signature and header, normalized for big-endian reads. Header CRC fields are reported, not independently verified.',
     );
@@ -134,7 +148,9 @@ export function identifyBytes(
   }
   if (matches.length) {
     result.systems = [...new Set(matches.map((match) => match.system))];
-    result.evidence.push('Exact SHA-256 match to the listed game recipe.');
+    if (matches.some((match) => match.sha256 === hash)) {
+      result.evidence.push('Exact SHA-256 match to the listed game recipe.');
+    }
   }
   if (!result.evidence.length) {
     result.evidence.push(
@@ -154,6 +170,9 @@ async function recipeIdentities(): Promise<RecipeMatch[]> {
         system: recipe.system,
         role: medium.role ?? 'disk',
         sha256: medium.sha256,
+        ...(recipe.system === 'n64' && recipe.cartridge?.canonicalSha256
+          ? { canonicalSha256: recipe.cartridge.canonicalSha256 }
+          : {}),
       });
     }
   }

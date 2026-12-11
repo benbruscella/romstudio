@@ -8,6 +8,8 @@ export interface KnownMedia {
   name: string;
   title: string;
   sha256: string;
+  /** Big-endian canonical SHA-256 for N64 cartridges, matching .z64/.v64/.n64 dumps. */
+  canonicalSha256?: string;
 }
 export interface MediaIdentity {
   kind: 'exact' | 'other-release' | 'unknown';
@@ -84,14 +86,41 @@ export function mediaFormat(bytes: Uint8Array): { format: string; hint?: string 
   return { format: 'unrecognised binary' };
 }
 
+/** Return big-endian canonical bytes for byte- or word-swapped N64 cartridges,
+ * or undefined when the bytes are already big-endian or not an N64 image. */
+export function n64CanonicalBytes(bytes: Uint8Array): Uint8Array | undefined {
+  if (bytes.length < 0x1000 || bytes.length % 4 !== 0) {
+    return undefined;
+  }
+  const word = ((bytes[0]! << 24) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>> 0;
+  const mask = word === 0x37804012 ? 1 : word === 0x40123780 ? 3 : 0;
+  if (!mask) {
+    return undefined;
+  }
+  const canonical = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    canonical[i] = bytes[i ^ mask]!;
+  }
+  return canonical;
+}
+
 export function identifyMedia(
   file: string,
   bytes: Uint8Array,
   sha256: string,
   known: readonly KnownMedia[],
+  canonicalSha256?: string,
 ): MediaIdentity {
   const { format, hint } = mediaFormat(bytes);
-  const match = known.find((item) => item.sha256 === sha256);
+  const effectiveCanonical = canonicalSha256 ?? (format === 'N64 cartridge' ? sha256 : undefined);
+  const match =
+    known.find((item) => item.sha256 === sha256) ??
+    (effectiveCanonical
+      ? known.find(
+          (item) =>
+            item.canonicalSha256 !== undefined && item.canonicalSha256 === effectiveCanonical,
+        )
+      : undefined);
   if (match) {
     return { kind: 'exact', file, sha256, format, ...(hint ? { hint } : {}), match };
   }

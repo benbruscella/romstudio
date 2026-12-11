@@ -117,7 +117,11 @@ export class AspMainTasks {
       text = dmem.getUint32(0xfd0, false) & 0x1fffffff,
       data = dmem.getUint32(0xfd8, false) & 0x1fffffff,
       dataBytes = dmem.getUint32(0xfdc, false);
-    if (type !== 2 || (flags & 1) !== 0 || dataBytes !== aspMainMicrocode.dataBytes) {
+    if (
+      type !== 2 ||
+      (flags & 1) !== 0 ||
+      (dataBytes !== aspMainMicrocode.dataBytes && dataBytes !== 0x800)
+    ) {
       return false;
     }
     // The boot loader's DMA aligns both RDRAM addresses down to 8 bytes.
@@ -128,7 +132,7 @@ export class AspMainTasks {
       return false;
     }
     return (
-      fnv1a(this.ram, data, dataBytes) === aspMainMicrocode.data &&
+      fnv1a(this.ram, data, aspMainMicrocode.dataBytes) === aspMainMicrocode.data &&
       fnv1a(this.ram, text, aspMainMicrocode.codeBytes) === aspMainMicrocode.code
     );
   }
@@ -139,10 +143,11 @@ export class AspMainTasks {
     if (!this.recognizes(dmem)) {
       return false;
     }
-    const data = dmem.getUint32(0xfd8, false) & 0x1fffffff;
+    const data = dmem.getUint32(0xfd8, false) & 0x1fffffff,
+      dataBytes = dmem.getUint32(0xfdc, false);
     return this.runTask(
       new Uint8Array(dmem.buffer, dmem.byteOffset, 4096),
-      this.ram.subarray(data, data + aspMainMicrocode.dataBytes),
+      this.ram.subarray(data, data + dataBytes),
       dmem.getUint32(0xff0, false) | 0,
       dmem.getUint32(0xff4, false) | 0,
     );
@@ -154,7 +159,7 @@ export class AspMainTasks {
    * table. Commits DMEM and RDRAM only when the whole list succeeds. */
   runTask(live: Uint8Array, dataImage: Uint8Array, list: number, bytes: number): boolean {
     this.dmem.set(live.subarray(0, 4096));
-    this.dmem.set(dataImage.subarray(0, DATA), 0);
+    this.dmem.set(dataImage.subarray(0, Math.min(dataImage.length, 0x800)), 0);
     this.carry = this.vector?.carry ?? 0;
     this.undo.length = 0;
     try {
@@ -246,12 +251,14 @@ export class AspMainTasks {
         return this.mixer(w0, w1);
       case Handler.Interleave:
         return this.interleave(w1);
+      case Handler.Filter:
+        return this.filter(w0, w1);
       case Handler.SetLoop:
         this.store32(STATE + 16, this.address(w1));
         return;
       default:
-        // POLEF and anything reached through a modified or out-of-range
-        // table entry stay on the original microcode.
+        // Anything reached through a modified or out-of-range table entry
+        // stays on the original microcode.
         throw new AudioUnsupported(
           `Audio command $${(w0 >>> 24).toString(16)} (handler $${target.toString(16)}) is not implemented.`,
         );
@@ -354,6 +361,73 @@ export class AspMainTasks {
         this.store16(output + i * 4 + 2, lanes[8 + i]!);
       }
     }
+  }
+
+  /** POLEF (IMEM $70c): two-pole IIR filter using the codebook at $4C0,
+   * scaling the second codebook row in place by (gain << 2) and writing eight
+   * filtered samples per iteration. */
+  private filter(w0: number, w1: number): void {
+    const count = this.load16(STATE + 4);
+    if (!count) {
+      return;
+    }
+    let input = this.load16(STATE),
+      output = this.load16(STATE + 2);
+    const groups = Math.ceil(count / 16);
+    this.readable(input, groups * 16);
+    this.writable(output, groups * 16);
+    const gain = w0 & 0xffff,
+      gainS = signed16(gain),
+      gainShift = (gain << 2) & 0xffff,
+      stateAddress = this.address(w1),
+      view = this.view,
+      lanes = this.lanes;
+    // SLV $v28[0], 0($s7) zeroes SCRATCH[0..3]; A_INIT skips the 8-byte DMA.
+    this.store32(SCRATCH, 0);
+    if (((w0 >>> 16) & 1) === 0) {
+      this.dma(SCRATCH, stateAddress, 7, false);
+    }
+    // Lanes: [0,8) c0 ($4C0), [8,16) c1 ($4D0, original), [16,24) scaled c1
+    // (written back to $4D0), [24,32) input samples x.
+    for (let i = 0; i < 8; i++) {
+      const c0 = view.getInt16(CODEBOOK + i * 2, false),
+        c1 = view.getInt16(CODEBOOK + 16 + i * 2, false),
+        scaled = clamp16(Math.floor((c1 * gainShift) / 65536));
+      lanes[i] = c0;
+      lanes[8 + i] = c1;
+      lanes[16 + i] = scaled;
+      view.setInt16(CODEBOOK + 16 + i * 2, scaled, false);
+    }
+    let prev2 = view.getInt16(SCRATCH + 4, false),
+      prev1 = view.getInt16(SCRATCH + 6, false);
+    for (let group = 0; group < groups; group++) {
+      for (let i = 0; i < 8; i++) {
+        lanes[24 + i] = view.getInt16((input + i * 2) & 0xffe, false);
+      }
+      input = (input + 16) & 0xfff;
+      let y6 = 0,
+        y7 = 0;
+      for (let i = 0; i < 8; i++) {
+        // VMUDH + VMADH accumulate signed 16x16 products into ACC[47:16]
+        // (signed 32-bit); VMUDN/VMADH by 4 shifts ACC[47:16] left by 2.
+        let sum = Math.imul(lanes[i]!, prev2) + Math.imul(lanes[8 + i]!, prev1);
+        for (let j = 0; j < i; j++) {
+          sum = (sum + Math.imul(lanes[16 + i - 1 - j]!, lanes[24 + j]!)) | 0;
+        }
+        sum = (sum + Math.imul(lanes[24 + i]!, gainS)) | 0;
+        const y = clamp16(sum >> 14);
+        view.setInt16((output + i * 2) & 0xffe, y, false);
+        if (i === 6) {
+          y6 = y;
+        } else if (i === 7) {
+          y7 = y;
+        }
+      }
+      prev2 = y6;
+      prev1 = y7;
+      output = (output + 16) & 0xfff;
+    }
+    this.dma((output - 8) & 0xfff, stateAddress, 7, true);
   }
 
   /** MIXER: out = out * $7FFF + in * gain, sixteen samples per loop, with

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   Fast3dTasks,
+  f3dexNonMicrocode,
   f3dex2Microcode,
   fnv1a,
   type GraphicsMicrocode,
@@ -388,4 +389,31 @@ test('streamed texture loads leave bytes inside a drawn image to the mirror', ()
     [...mirror.subarray(0x110, 0x118)],
     [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17],
   );
+});
+
+test('F3DEX.NoN decodes 32-slot vertex loads, TRI1/TRI2/QUAD indices × 2, and skips near clipping', () => {
+  const b = scene();
+  // Write 4 vertices at $3000 (one behind the near plane: z = -2, w = 1).
+  [
+    [0, 0, -2, 255, 0, 0],
+    [1, 0, 0, 0, 255, 0],
+    [0, 1, 0, 0, 0, 255],
+    [1, 1, 0, 255, 255, 0],
+  ].forEach(([x, y, z, r, g, bl], i) => {
+    const o = 0x3000 + i * 16;
+    b.view.setInt16(o, x!, false);
+    b.view.setInt16(o + 2, y!, false);
+    b.view.setInt16(o + 4, z!, false);
+    b.ram.set([r!, g!, bl!, 255], o + 12);
+  });
+  // F3DEX G_VTX: load 4 vertices into slot 20 (v0 * 2 = 40 = 0x28, count = 4 << 10).
+  b.command(0x0428103f, 0x3000)
+    // F3DEX G_TRI2: two triangles (20,21,22) and (21,23,22), indices × 2 = 40,42,44,46.
+    .command(0xb1282a2c, 0x002a2e2c)
+    .command(0xb8000000, 0);
+  const sink = new RecordingSink();
+  const tasks = new Fast3dTasks(b.ram, sink, f3dexNonMicrocode);
+  assert.equal(tasks.runList(0x1000), true, tasks.stats.lastFallback);
+  // Both triangles survive unclipped despite vertex 20 having z = -2 < -w.
+  assert.equal(sink.triangles.length, 2);
 });

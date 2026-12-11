@@ -26,7 +26,7 @@ export interface CatalogGame {
   learning: string;
   media: { name: string; sha256: string; bytes: number; asset: string }[];
   /** Recipe media identities, for ROM Desk's /desk identification. */
-  identities: { name: string; sha256: string }[];
+  identities: { name: string; sha256: string; canonicalSha256?: string }[];
 }
 export const pagesRedirect =
   '<!doctype html><html lang="en"><meta charset="utf-8"><title>ROM Studio</title><p>Opening ROM Studio…</p>' +
@@ -82,7 +82,13 @@ export async function buildSite(
       ...(installed?.controls ? { controls: installed.controls } : {}),
       learning: `learning/${key}.json`,
       media: [],
-      identities: recipe.media.map((medium) => ({ name: medium.name, sha256: medium.sha256 })),
+      identities: recipe.media.map((medium) => ({
+        name: medium.name,
+        sha256: medium.sha256,
+        ...(recipe.system === 'n64' && recipe.cartridge?.canonicalSha256
+          ? { canonicalSha256: recipe.cartridge.canonicalSha256 }
+          : {}),
+      })),
     };
     const gameRoute = `${recipe.system}/${id}`;
     routes.add(recipe.system);

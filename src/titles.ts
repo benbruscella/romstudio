@@ -15,6 +15,8 @@ import { buildSm64Web, packageSm64Web } from './games/n64/sm64/recovery/build.js
 import { hasSm64Capture } from './games/n64/sm64/recovery/playback.js';
 import { buildDk64Web, packageDk64Web } from './games/n64/dk64/recovery/build.js';
 import { hasDk64Capture } from './games/n64/dk64/recovery/playback.js';
+import { buildQuake64Web, packageQuake64Web } from './games/n64/quake64/recovery/build.js';
+import { hasQuake64Capture } from './games/n64/quake64/recovery/playback.js';
 
 /** Node-side composition root. Per-title launch/recovery belongs in its recipe
  * and adapter; the CLI uses the same build/serve flow for either title. */
@@ -83,6 +85,22 @@ export const titles = {
     mediaDirectory: join(repositoryRoot, 'roms/n64/dk64'),
     controls: 'Arrows: stick · Enter: Start · Space/Z: A · X: B · Shift: Z/R · IJKL: camera',
   },
+  'n64/quake64': {
+    system: 'n64',
+    id: 'quake64',
+    name: 'Quake 64 — USA',
+    /** Full original recovery, original/static verification and packaging. */
+    web: buildQuake64Web,
+    /** Packaging from the saved recovery capture with the current code. */
+    package: packageQuake64Web,
+    /** Build planning: whether packaging can reuse a saved capture. */
+    hasCapture: hasQuake64Capture,
+    webDirectory: gameBuildDirectory('n64/quake64'),
+    defaultPort: 4181,
+    mediaDirectory: join(repositoryRoot, 'roms/n64/quake64'),
+    controls:
+      'Arrows: stick · Enter: Start · Space/Z: A · X: B · Shift: fire/R · IJKL: move/strafe',
+  },
   'c64/lemmings': {
     system: 'c64',
     id: 'lemmings',
@@ -120,6 +138,7 @@ export const requiredReleaseGames = [
   'nes/tetris',
   'n64/sm64',
   'n64/dk64',
+  'n64/quake64',
 ] as const;
 
 export function resolveTitleId(selection: string, system?: string): TitleId {

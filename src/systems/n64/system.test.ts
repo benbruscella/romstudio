@@ -1101,3 +1101,47 @@ test('play-tier blocks charge their configured ticks per instruction to the mach
   // Statistics still count instructions retired, not machine time.
   assert.equal(system.executionStats.blockInstructions, 30);
 });
+
+test('PI DMA transfers odd byte counts on 8-byte-aligned RDRAM without clobbering adjacent bytes', () => {
+  const rom = Uint8Array.from({ length: 64 }, (_, i) => i + 1);
+  const system = new N64System(rom, 0x80000000, syntheticN64Hardware);
+  const m = system.memory;
+  m.ram.bytes.fill(0xee, 0x400, 0x410);
+  m.write32(0x04600000, 0x400);
+  m.write32(0x04600004, 0x10000004);
+  m.write32(0x0460000c, 4); // length = 5 bytes
+  m.peripheral.advance(100);
+  assert.deepEqual([...m.ram.bytes.subarray(0x400, 0x406)], [5, 6, 7, 8, 9, 0xee]);
+  assert.equal(m.read32(0x04600000), 0x406);
+  assert.equal(m.read32(0x04600004), 0x1000000a);
+  // PI_WR_LEN = 0 (1 byte) rounds up to 2 bytes on hardware.
+  m.ram.bytes.fill(0xdd, 0x420, 0x428);
+  m.write32(0x04600000, 0x420);
+  m.write32(0x04600004, 0x10000000);
+  m.write32(0x0460000c, 0);
+  m.peripheral.advance(100);
+  assert.deepEqual([...m.ram.bytes.subarray(0x420, 0x423)], [1, 2, 0xdd]);
+});
+
+test('PIF Joybus parsing stops on bit-7 control bytes like osMotorInit trailing bytes', () => {
+  const system = new N64System(new Uint8Array(0), 0x80000000, syntheticN64Hardware);
+  const m = system.memory;
+  const block = new Uint8Array(64);
+  block[0] = 0xff;
+  block[1] = 35; // controller-pak write
+  block[2] = 1;
+  block[3] = 3;
+  block[4] = 0x80;
+  block[5] = 0x01;
+  block.fill(0x80, 6, 38);
+  block[38] = 0xff; // response slot
+  block[39] = 0x98; // bit-7 control byte before 0xfe (libultra osMotorInit)
+  block[40] = 0xfe;
+  block[63] = 1;
+  m.ram.bytes.set(block, 0x500);
+  m.write32(0x04800000, 0x500);
+  m.write32(0x04800010, 0x1fc007c0);
+  m.serial.advance(600);
+  assert.equal(m.pif[63], 0);
+  assert.notEqual(m.pif[38], 0xff); // inverted data CRC was written
+});

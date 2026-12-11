@@ -23,7 +23,9 @@ import type { RdpPlane, RdpTriangle } from './rdp-triangle.js';
  * with F3DEX_GBI_2). */
 export interface GraphicsMicrocode {
   readonly name: string;
-  readonly dialect: 'fast3d' | 'f3dex2';
+  readonly dialect: 'fast3d' | 'f3dex' | 'f3dex2';
+  /** F3DEX.NoN omits near-plane clipping (clamping behind-near Z instead). */
+  readonly noNearClip?: boolean;
   readonly textBytes: number;
   readonly text: number;
   readonly dataBytes: number;
@@ -42,6 +44,17 @@ export const fast3dMicrocode: GraphicsMicrocode = {
   text: 0xe8812872,
   dataBytes: 0x800,
   data: 0xc5a5d5a5,
+};
+
+/** "RSP Gfx ucode F3DEX.NoN     1.21 Yoshitaka Yasumoto Nintendo." (Quake 64). */
+export const f3dexNonMicrocode: GraphicsMicrocode = {
+  name: 'F3DEX.NoN 1.21',
+  dialect: 'f3dex',
+  noNearClip: true,
+  textBytes: 0x1000,
+  text: 0x8ea38ce6,
+  dataBytes: 0x800,
+  data: 0xd733f953,
 };
 
 /** "RSP Gfx ucode F3DEX fifo 2.07 Yoshitaka Yasumoto 1998" (Donkey Kong 64). */
@@ -216,7 +229,7 @@ export class Fast3dTasks {
     private readonly microcode: GraphicsMicrocode = fast3dMicrocode,
   ) {
     this.view = new DataView(ram.buffer, ram.byteOffset, ram.byteLength);
-    this.slots = microcode.dialect === 'f3dex2' ? 32 : 16;
+    this.slots = microcode.dialect === 'fast3d' ? 16 : 32;
     this.matrixDepth = microcode.dialect === 'f3dex2' ? 32 : 10;
   }
 
@@ -362,7 +375,9 @@ export class Fast3dTasks {
       return;
     }
     const view = this.view,
-      returns = new Uint32Array(displayListDepth);
+      f3dex = this.microcode.dialect === 'f3dex',
+      stackLimit = f3dex ? f3dex2DisplayListDepth : displayListDepth,
+      returns = new Uint32Array(stackLimit);
     let depth = 0,
       pc = start,
       budget = 4000000;
@@ -386,13 +401,17 @@ export class Fast3dTasks {
           this.moveMemory(w0, w1);
           break;
         case 0x04: // G_VTX
-          this.loadVertices(((w0 >>> 20) & 15) + 1, (w0 >>> 16) & 15, w1);
+          if (f3dex) {
+            this.loadVertices((w0 >>> 10) & 0x3f, ((w0 >>> 16) & 0xff) / 2, w1);
+          } else {
+            this.loadVertices(((w0 >>> 20) & 15) + 1, (w0 >>> 16) & 15, w1);
+          }
           break;
         case 0x06: {
           // G_DL: push unless the branch flag is set.
           const target = this.address(w1);
           if (((w0 >>> 16) & 0xff) === 0) {
-            if (depth >= displayListDepth) {
+            if (depth >= stackLimit) {
               this.unsupported('Display-list nesting exceeds the microcode stack.');
             }
             returns[depth++] = pc;
@@ -400,9 +419,45 @@ export class Fast3dTasks {
           pc = target;
           break;
         }
-        case 0xb3: // G_RDPHALF_2 and G_RDPHALF_1 carry texture-rectangle words.
-        case 0xb4:
+        case 0xb0: // F3DEX G_BRANCH_Z
+          if (!f3dex) {
+            this.unsupported('Fast3D command $b0 is not implemented.');
+          }
+          if (this.nearerThan((w0 & 0xfff) / 2, w1 | 0)) {
+            pc = this.address(this.rdpHalf1);
+          }
           break;
+        case 0xb1: // F3DEX G_TRI2
+          if (!f3dex) {
+            this.unsupported('Fast3D command $b1 is not implemented.');
+          }
+          this.triangle(((w0 >>> 16) & 0xff) / 2, ((w0 >>> 8) & 0xff) / 2, (w0 & 0xff) / 2, 0);
+          this.triangle(((w1 >>> 16) & 0xff) / 2, ((w1 >>> 8) & 0xff) / 2, (w1 & 0xff) / 2, 0);
+          break;
+        case 0xb2: // F3DEX G_MODIFYVTX
+          if (!f3dex) {
+            this.unsupported('Fast3D command $b2 is not implemented.');
+          }
+          this.modifyVertex((w0 >>> 16) & 0xff, (w0 & 0xffff) / 2, w1);
+          break;
+        case 0xb3: // G_RDPHALF_2
+          break;
+        case 0xb4: // G_RDPHALF_1 (texture-rectangle words and F3DEX G_BRANCH_Z target)
+          this.rdpHalf1 = w1;
+          break;
+        case 0xb5: {
+          // F3DEX G_QUAD
+          if (!f3dex) {
+            this.unsupported('Fast3D command $b5 is not implemented.');
+          }
+          const v0 = (w1 >>> 24) / 2,
+            v1 = ((w1 >>> 16) & 0xff) / 2,
+            v2 = ((w1 >>> 8) & 0xff) / 2,
+            v3 = (w1 & 0xff) / 2;
+          this.triangle(v0, v1, v2, 0);
+          this.triangle(v0, v2, v3, 0);
+          break;
+        }
         case 0xb6: // G_CLEARGEOMETRYMODE
           this.geometry &= ~w1;
           break;
@@ -439,20 +494,25 @@ export class Fast3dTasks {
             this.lightsDirty = true;
           }
           break;
-        case 0xbe: // G_CULLDL
-          if (this.culled((w0 & 0xffff) / 40, w1 / 40)) {
+        case 0xbe: {
+          // G_CULLDL
+          const first = f3dex ? (w0 & 0xffff) / 2 : (w0 & 0xffff) / 40,
+            last = f3dex ? (w1 & 0xffff) / 2 : w1 / 40;
+          if (this.culled(first, last)) {
             if (depth === 0) {
               return;
             }
             pc = returns[--depth]!;
           }
           break;
+        }
         case 0xbf: {
-          // G_TRI1: vertex indices times ten, then the flat-shading vertex.
-          const a = ((w1 >>> 16) & 0xff) / 10,
-            b = ((w1 >>> 8) & 0xff) / 10,
-            c = (w1 & 0xff) / 10;
-          this.triangle(a, b, c, w1 >>> 24);
+          // G_TRI1: Fast3D uses indices × 10 + flat index; F3DEX uses indices × 2.
+          const scale = f3dex ? 2 : 10,
+            a = ((w1 >>> 16) & 0xff) / scale,
+            b = ((w1 >>> 8) & 0xff) / scale,
+            c = (w1 & 0xff) / scale;
+          this.triangle(a, b, c, f3dex ? 0 : w1 >>> 24);
           break;
         }
         case 0xe4: // G_TEXRECT and G_TEXRECTFLIP, followed by RDPHALF_1/2.
@@ -1177,7 +1237,7 @@ export class Fast3dTasks {
   private clip(count: number): number {
     const r = this.clipRatio,
       planes: ((v: Float64Array, o: number) => number)[] = [
-        (v, o) => v[o + Z]! + v[o + W]!,
+        this.microcode.noNearClip ? (v, o) => v[o + W]! - 1e-4 : (v, o) => v[o + Z]! + v[o + W]!,
         (v, o) => v[o + W]! - v[o + Z]!,
         (v, o) => r * v[o + W]! - v[o + Y]!,
         (v, o) => r * v[o + W]! - v[o + X]!,

@@ -205,6 +205,23 @@ test('ENVMIXER ramps volume by its rate each eight samples and stops at the targ
   assert.equal(task.view.getUint16(0x3000 + 64, false), 0x3000);
 });
 
+test('POLEF filters samples through the codebook predictor, scales the second row and saves state', () => {
+  const task = new Task();
+  // Codebook row 0 (c0 = 0), row 1 (c1 = 0x2000 for all lanes), gain = 0x4000.
+  for (let i = 0; i < 8; i++) {
+    task.view.setInt16(0x4000 + 16 + i * 2, 0x2000, false);
+  }
+  task.samples(BUFFER, [1000, 0, 0, 0, 0, 0, 0, 0]);
+  task.command(0x0b000020, 0x4000); // LOADADPCM 32 bytes into CODEBOOK
+  task.buffers(0, 0x100, 16);
+  task.command(0x0e014000, 0x4100); // POLEF A_INIT, gain=$4000, save state to $4100
+  assert.equal(task.run(), true);
+  // gainShift = (0x4000 << 2) & 0xffff = 0 -> scaled c1 = 0, so only x[i]*gainS >> 14 contributes:
+  // (1000 * 16384) >> 14 = 1000 for sample 0, 0 for samples 1..7.
+  assert.deepEqual(task.read(BUFFER + 0x100, 8), [1000, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(task.readRam(0x4100, 4), [0, 0, 0, 0]);
+});
+
 test('an unsupported command abandons the task and undoes RDRAM and DMEM', () => {
   const task = new Task();
   task.ram.fill(0x55, 0x5000, 0x5010);
@@ -213,12 +230,12 @@ test('an unsupported command abandons the task and undoes RDRAM and DMEM', () =>
   task.buffers(0, 0, 16);
   task.command(0x02000000, 16); // CLEARBUFF
   task.command(0x06000000, 0x5000); // SAVEBUFF zeros
-  task.command(0x0e000000, 0); // POLEF: left to the original microcode
+  task.command(0x10000000, 0); // out-of-range opcode: left to the original microcode
   assert.equal(task.run(), false);
   assert.deepEqual([...task.ram.subarray(0x5000, 0x5010)], new Array(16).fill(0x55));
   assert.deepEqual(task.dmem, before);
   assert.equal(task.tasks.stats.fallbacks, 1);
-  assert.match(task.tasks.stats.lastFallback, /\$e/);
+  assert.match(task.tasks.stats.lastFallback, /\$10/);
 });
 
 test('buffers outside the DMEM buffer area and unaligned vector buffers decline', () => {
