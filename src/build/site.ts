@@ -96,40 +96,7 @@ export async function buildSite(
       routes.add(gameRoute + '/learn/' + chapter.slug);
     }
     await put(game.learning, JSON.stringify(learning));
-    const mediaDirectory = recipe.mediaDirectory
-      ? join(repositoryRoot, recipe.mediaDirectory)
-      : installed!.mediaDirectory;
-    for (const medium of recipe.media) {
-      if (
-        !/^[a-f0-9]{64}$/.test(medium.sha256) ||
-        medium.name.includes('/') ||
-        medium.name.includes('\\')
-      ) {
-        throw new Diagnostic('SITE_MEDIA', 'Invalid recipe media identity.');
-      }
-      let bytes: Buffer;
-      try {
-        bytes = await readBounded(join(mediaDirectory, medium.name), 67108864);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          throw error;
-        }
-        if (options.rebuild) {
-          throw new Diagnostic(
-            'SITE_MEDIA',
-            `Missing original media for ${id}: ${medium.name}. See docs/ROMS.md or import the approved pinned media bundle.`,
-          );
-        }
-        game.status = 'Original media needed';
-        continue;
-      }
-      if (sha256(bytes) !== medium.sha256) {
-        throw new Diagnostic('MEDIA_HASH', `SHA-256 mismatch for ${medium.name}.`);
-      }
-      const asset = `assets/roms/${medium.sha256}.${medium.role ?? 'disk'}.bin`;
-      await put(asset, bytes);
-      game.media.push({ name: medium.name, sha256: medium.sha256, bytes: bytes.length, asset });
-    }
+    const packagedByHash = new Map<string, string>();
     if (installed) {
       try {
         const source = gameBuildDirectory(key),
@@ -189,7 +156,14 @@ export async function buildSite(
         for (const [relative, hash] of Object.entries(manifest.files)) {
           // Public Learn keeps original-code evidence. Experimental execution
           // modules, checkpoints and input logs require an explicit opt-in.
-          if (!delivery.includes(relative)) {
+          // Runnable packages already ship pages/*.js with the same functions
+          // and comments; Learn and ROM Desk read those directly to avoid
+          // shipping ~290 MiB of duplicate pages/*.ts files.
+          const redundantTypeScriptPage =
+            runtime &&
+            /^game-code\/(?:[a-z0-9-]+\/)?pages\/[0-9a-f]{4}(?:[0-9a-f]{4})?\.ts$/.test(relative) &&
+            Object.hasOwn(manifest.files, relative.slice(0, -3) + '.js');
+          if (!delivery.includes(relative) || redundantTypeScriptPage) {
             continue;
           }
           const path = resolve(source, relative);
@@ -206,6 +180,9 @@ export async function buildSite(
             throw new Diagnostic('SITE_HASH', `Changed game file: ${id}/${relative}.`);
           }
           await put(prefix + relative, bytes);
+          if (!packagedByHash.has(hash)) {
+            packagedByHash.set(hash, prefix + relative);
+          }
         }
         if (runtime) {
           await put(prefix + 'manifest.json', manifestBytes);
@@ -231,6 +208,43 @@ export async function buildSite(
           throw error;
         }
       }
+    }
+    const mediaDirectory = recipe.mediaDirectory
+      ? join(repositoryRoot, recipe.mediaDirectory)
+      : installed!.mediaDirectory;
+    for (const medium of recipe.media) {
+      if (
+        !/^[a-f0-9]{64}$/.test(medium.sha256) ||
+        medium.name.includes('/') ||
+        medium.name.includes('\\')
+      ) {
+        throw new Diagnostic('SITE_MEDIA', 'Invalid recipe media identity.');
+      }
+      let bytes: Buffer;
+      try {
+        bytes = await readBounded(join(mediaDirectory, medium.name), 67108864);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          throw error;
+        }
+        if (options.rebuild) {
+          throw new Diagnostic(
+            'SITE_MEDIA',
+            `Missing original media for ${id}: ${medium.name}. See docs/ROMS.md or import the approved pinned media bundle.`,
+          );
+        }
+        game.status = 'Original media needed';
+        continue;
+      }
+      if (sha256(bytes) !== medium.sha256) {
+        throw new Diagnostic('MEDIA_HASH', `SHA-256 mismatch for ${medium.name}.`);
+      }
+      const packaged = packagedByHash.get(medium.sha256);
+      const asset = packaged ?? `assets/roms/${medium.sha256}.${medium.role ?? 'disk'}.bin`;
+      if (!packaged) {
+        await put(asset, bytes);
+      }
+      game.media.push({ name: medium.name, sha256: medium.sha256, bytes: bytes.length, asset });
     }
     games.push(game);
   }

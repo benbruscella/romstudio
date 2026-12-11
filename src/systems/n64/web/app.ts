@@ -35,7 +35,26 @@ let worker: Worker | undefined,
   started = false,
   running = false,
   sound = true,
+  smoothDisplay = true,
   restart = false;
+
+function applyDisplayFilter(smooth: boolean, persist = true): void {
+  smoothDisplay = smooth;
+  canvas.classList.toggle('smooth', smooth);
+  const button = document.getElementById('display-filter');
+  if (button) {
+    button.textContent = smooth ? 'Smooth' : 'Sharp';
+    button.setAttribute('aria-pressed', String(smooth));
+    button.title = smooth ? 'Switch to sharp pixel scaling' : 'Switch to smooth display scaling';
+  }
+  if (persist) {
+    try {
+      localStorage.setItem('romstudio-display-n64', smooth ? 'smooth' : 'sharp');
+    } catch {
+      // Storage may be unavailable in sandboxed contexts.
+    }
+  }
+}
 
 function post(message: N64WorkerRequest): void {
   worker?.postMessage(message);
@@ -410,6 +429,10 @@ document.addEventListener('pointerdown', (event) => {
     startSound();
   }
 });
+document.getElementById('display-filter')?.addEventListener('click', () => {
+  applyDisplayFilter(!smoothDisplay);
+  canvas.focus();
+});
 get('fullscreen').addEventListener('click', () => void get('game').requestFullscreen());
 for (const type of ['keydown', 'keyup'] as const) {
   document.addEventListener(type, (event) => {
@@ -487,6 +510,12 @@ async function start(): Promise<void> {
   }
   canvas.width = 320;
   canvas.height = 240;
+  try {
+    const saved = localStorage.getItem('romstudio-display-n64');
+    applyDisplayFilter(saved !== 'sharp', false);
+  } catch {
+    applyDisplayFilter(true, false);
+  }
   canvas.setAttribute('aria-label', title.title + ' game screen');
   get('game').setAttribute('aria-label', title.title + ' game');
   const touchA = document.querySelector<HTMLElement>('[data-key="Space"]');

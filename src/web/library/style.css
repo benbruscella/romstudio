@@ -510,6 +510,10 @@ h1 {
   transition: transform 0.25s ease;
 }
 
+.game-card.sys-n64 .card-art-fg {
+  image-rendering: auto;
+}
+
 .game-card:hover .card-art-fg {
   transform: scale(1.035);
 }

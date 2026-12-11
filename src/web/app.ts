@@ -29,7 +29,26 @@ const statViews = new Map<string, HTMLElement>(),
   pulses = new Map<number, Set<string>>();
 const fireFrames = new Set<number>();
 const audio = new BrowserAudio();
-let soundWanted = true;
+let soundWanted = true,
+  smoothDisplay = false,
+  displayStorageKey = 'romstudio-display-filter';
+function applyDisplayFilter(smooth: boolean, persist = true): void {
+  smoothDisplay = smooth;
+  canvas.classList.toggle('smooth', smooth);
+  const button = document.getElementById('display-filter');
+  if (button) {
+    button.textContent = smooth ? 'Smooth' : 'Sharp';
+    button.setAttribute('aria-pressed', String(smooth));
+    button.title = smooth ? 'Switch to sharp pixel scaling' : 'Switch to smooth display scaling';
+  }
+  if (persist) {
+    try {
+      localStorage.setItem(displayStorageKey, smooth ? 'smooth' : 'sharp');
+    } catch {
+      // Storage may be unavailable in sandboxed contexts.
+    }
+  }
+}
 let title: BrowserTitle,
   checkpoint: unknown,
   translatedStep: (machine: Machine) => void,
@@ -377,6 +396,10 @@ get('sound').addEventListener('click', () => {
     startSound();
   }
 });
+document.getElementById('display-filter')?.addEventListener('click', () => {
+  applyDisplayFilter(!smoothDisplay);
+  canvas.focus();
+});
 get('fullscreen').addEventListener('click', async () => {
   try {
     await get('game').requestFullscreen();
@@ -539,6 +562,13 @@ async function start(): Promise<void> {
           ? 'NINTENDO ENTERTAINMENT SYSTEM'
           : manifest.system.toUpperCase();
     document.body.dataset.system = manifest.system;
+    displayStorageKey = `romstudio-display-${manifest.system}`;
+    try {
+      const saved = localStorage.getItem(displayStorageKey);
+      applyDisplayFilter(saved === 'smooth', false);
+    } catch {
+      applyDisplayFilter(false, false);
+    }
     configureTitle();
     checkpoint = data;
     reference = log;
