@@ -316,8 +316,9 @@ export class N64PixelPipeline {
     // Same anti-aliased blend enable as the span writer: no coverage
     // overflow, and the new pixel not clearly in front of memory.
     const farther = (low & 16) === 0 || z + dz >= oldZ,
-      overflow = ((coverage + memoryCoverage - 1) & 8) !== 0;
-    if (!copy && (force || ((low & 8) !== 0 && !overflow && farther))) {
+      overflow = ((coverage + memoryCoverage - 1) & 8) !== 0,
+      keepColor = !copy && (low & 0x80) !== 0 && !overflow;
+    if (!copy && !keepColor && (force || ((low & 8) !== 0 && !overflow && farther))) {
       const cycle = ((high >>> 20) & 3) === 1 ? 1 : 0;
       const p = (low >>> (cycle ? 28 : 30)) & 3,
         a = (low >>> (cycle ? 24 : 26)) & 3,
@@ -359,14 +360,13 @@ export class N64PixelPipeline {
               ? Math.min(8, coverage + memoryCoverage)
               : coverage;
     if (bytes === 2) {
-      const packed =
-        ((color[0] >>> 3) << 11) |
-        ((color[1] >>> 3) << 6) |
-        ((color[2] >>> 3) << 1) |
-        (((savedCoverage - 1) >>> 2) & 1);
+      const rgb = keepColor
+        ? oldWord & 0xfffe
+        : ((color[0] >>> 3) << 11) | ((color[1] >>> 3) << 6) | ((color[2] >>> 3) << 1);
+      const packed = rgb | (((savedCoverage - 1) >>> 2) & 1);
       this.ram.setUint16(address, packed, false);
       this.hidden[address >>> 1] = (savedCoverage - 1) & 3;
-    } else {
+    } else if (!keepColor) {
       this.ram.setUint32(
         address,
         ((color[0] << 24) | (color[1] << 16) | (color[2] << 8) | color[3]) >>> 0,

@@ -115,22 +115,25 @@ export class N64Serial {
       channel = 0;
     while (position < 63) {
       const send = this.pif[position]!;
-      if (send === 0xfe) {
-        break;
-      }
       if (send === 0xff) {
         position++;
         continue;
       }
-      if (send === 0) {
+      if (send === 0 || send === 0xfd) {
         position++;
         channel++;
         continue;
       }
+      // PIF-NUS terminates Joybus parsing on 0xfe or any other control byte
+      // with bit 7 set (0x80..0xfc), e.g. trailing bytes before 0xfe in
+      // libultra's osMotorInit PIF packet (Quake 64).
+      if ((send & 0x80) !== 0) {
+        break;
+      }
       const receive = this.pif[position + 1]! & 63;
       const request = position + 2,
         response = request + (send & 63);
-      if ((send & 0xc0) !== 0 || response + receive > 63) {
+      if ((send & 0x40) !== 0 || response + receive > 63) {
         throw new Vr4300Gap('pif-command', 0, position, 'Unsupported or truncated Joybus command.');
       }
       const command = this.pif[request]!;

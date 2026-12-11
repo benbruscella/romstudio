@@ -2,7 +2,7 @@ import type { CatalogGame } from '../../build/site.js';
 import type { LearningMaterial } from '../../build/learn.js';
 import { codeExplorer, structuredRoutines } from './code.js';
 import { historyRouter, libraryRoute } from './router.js';
-import { identifyMedia, sha256Hex, type KnownMedia } from './identify.js';
+import { identifyMedia, n64CanonicalBytes, sha256Hex, type KnownMedia } from './identify.js';
 
 interface System {
   id: string;
@@ -462,6 +462,7 @@ try {
         name: identity.name,
         title: game.name,
         sha256: identity.sha256,
+        ...(identity.canonicalSha256 ? { canonicalSha256: identity.canonicalSha256 } : {}),
       })),
     );
     const panel = element('section', undefined, 'identify');
@@ -491,7 +492,14 @@ try {
         }
         item.textContent = `${file.name}: hashing…`;
         const bytes = new Uint8Array(await file.arrayBuffer());
-        const result = identifyMedia(file.name, bytes, await sha256Hex(bytes), known);
+        const canonical = n64CanonicalBytes(bytes);
+        const result = identifyMedia(
+          file.name,
+          bytes,
+          await sha256Hex(bytes),
+          known,
+          canonical ? await sha256Hex(canonical) : undefined,
+        );
         item.replaceChildren();
         item.append(
           element('strong', file.name),

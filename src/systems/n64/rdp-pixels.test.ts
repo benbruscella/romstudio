@@ -120,6 +120,28 @@ test('RDP forced alpha blending reads the framebuffer and alpha threshold can su
   assert.equal(m.ram.read16(0x10a), value);
 });
 
+test('CLR_ON_CVG with CVG_DST_WRAP prevents double-blending along a shared translucent edge', () => {
+  const { m, d, p } = fixture();
+  // Full-coverage dark-blue background pixel (saved coverage 8 -> low bit 1, hidden 3).
+  m.ram.write16(0x10a, 0x003f);
+  d.pixels.hidden[0x10a >>> 1] = 3;
+  // G_RM_AA_XLU_SURF: AA_EN | IM_RD | CLR_ON_CVG | CVG_DST_WRAP | FORCE_BL | IN*A_IN + MEM*(1-A_IN).
+  d.modeLow = 0x005041c8;
+  p.shade = [255, 255, 255, 128];
+  // First triangle covers 3/8 subpixels -> overflows (3 + 8 - 1 = 10 >= 8), blends once, wraps coverage to 3.
+  p.coverage = 3;
+  d.pixels.write(d, p, 0);
+  const afterFirst = m.ram.read16(0x10a);
+  assert.equal((afterFirst & 1) * 4 + d.pixels.hidden[0x10a >>> 1]!, 2);
+  // Second triangle sharing the diagonal covers 5/8 -> no overflow (5 + 3 - 1 = 7 < 8),
+  // keeps the once-blended RGB and restores full coverage (8 -> stored 7).
+  p.coverage = 5;
+  d.pixels.write(d, p, 0);
+  const afterSecond = m.ram.read16(0x10a);
+  assert.equal(afterSecond & 0xfffe, afterFirst & 0xfffe);
+  assert.equal((afterSecond & 1) * 4 + d.pixels.hidden[0x10a >>> 1]!, 7);
+});
+
 test('RDP hidden coverage and depth-delta bits survive independent checkpoints', () => {
   const { d } = fixture();
   d.pixels.hidden[123] = 2;

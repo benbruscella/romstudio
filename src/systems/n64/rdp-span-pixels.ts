@@ -284,8 +284,12 @@ export class PreparedRdpPixels {
       // Blending every partial pixel let the background bleed into interior
       // seams. Hardware reference: angrylion-rdp z_compare blend enable.
       const farther = (low & 16) === 0 || z + dz >= oldZ,
-        overflow = ((coverage + memoryCoverage - 1) & 8) !== 0;
-      if (!this.copy && (force || ((low & 8) !== 0 && !overflow && farther))) {
+        overflow = ((coverage + memoryCoverage - 1) & 8) !== 0,
+        // CLR_ON_CVG (bit 7): only write color when coverage overflows. Paired
+        // with CVG_DST_WRAP on G_RM_AA_XLU_SURF, this keeps two anti-aliased
+        // translucent triangles sharing an interior edge from double-blending.
+        keepColor = !this.copy && (low & 0x80) !== 0 && !overflow;
+      if (!this.copy && !keepColor && (force || ((low & 8) !== 0 && !overflow && farther))) {
         blend[0] = out[0]!;
         blend[1] = out[1]!;
         blend[2] = out[2]!;
@@ -335,16 +339,12 @@ export class PreparedRdpPixels {
                 ? Math.min(8, coverage + memoryCoverage)
                 : coverage;
       if (bytes === 2) {
-        ram.setUint16(
-          address,
-          ((out[0]! >>> 3) << 11) |
-            ((out[1]! >>> 3) << 6) |
-            ((out[2]! >>> 3) << 1) |
-            (((savedCoverage - 1) >>> 2) & 1),
-          false,
-        );
+        const rgb = keepColor
+          ? oldWord & 0xfffe
+          : ((out[0]! >>> 3) << 11) | ((out[1]! >>> 3) << 6) | ((out[2]! >>> 3) << 1);
+        ram.setUint16(address, rgb | (((savedCoverage - 1) >>> 2) & 1), false);
         hidden[address >>> 1] = (savedCoverage - 1) & 3;
-      } else {
+      } else if (!keepColor) {
         ram.setUint32(
           address,
           ((out[0]! << 24) | (out[1]! << 16) | (out[2]! << 8) | out[3]!) >>> 0,

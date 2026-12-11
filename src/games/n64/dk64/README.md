@@ -2,16 +2,16 @@
 
 The second N64 cartridge, added under #11 so N64 machine code can be separated from SM64's own facts ([Systems and cartridges](../../../../docs/ARCHITECTURE.md#systems-and-cartridges)).
 
-| Fact      | Value                                                                         | Evidence                                                                                                                      |
-| --------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Release   | USA, game code NDOE, revision 0                                               | cartridge header                                                                                                              |
-| Image     | 32 MiB, big-endian (`.z64`), SHA-256 `b6347d9f…16ce3`, SHA-1 `cf806ff2…f4a50` | [recipe](recipe.json)                                                                                                         |
-| Boot chip | CIC 6105                                                                      | CRC32 of the boot code (ROM 0x40–0xFFF) is `98bc2c86`. The same method gives 6102 for SM64 and reproduces SM64's pinned SHA-1 |
-| RDRAM     | 8 MiB (Expansion Pak)                                                         | the release's documented requirement; its IPL3 stores the size at `0x800003F0`                                                |
-| Video     | NTSC                                                                          | release region                                                                                                                |
-| Entry     | `0x80000400`                                                                  | cartridge header                                                                                                              |
-| Save      | 4 Kbit EEPROM                                                                 | the release's documented save type; the game sends an EEPROM status request on joybus channel 4 during boot                   |
-| Microcode | F3DEX2, "F3DEX fifo 2.07" (Yasumoto 1998), plus L3DEX                         | version strings in RDRAM after the game inflates its code; its graphics tasks write RDP commands to a FIFO in RDRAM           |
+| Fact      | Value                                                                                                     | Evidence                                                                                                                      |
+| --------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Release   | USA, game code NDOE, revision 0                                                                           | cartridge header                                                                                                              |
+| Image     | 32 MiB, 16-bit byte-swapped (`nus-ndoe-0.u1`), SHA-256 `5778c9ef…babed`, canonical SHA-1 `cf806ff2…f4a50` | [recipe](recipe.json)                                                                                                         |
+| Boot chip | CIC 6105                                                                                                  | CRC32 of the boot code (ROM 0x40–0xFFF) is `98bc2c86`. The same method gives 6102 for SM64 and reproduces SM64's pinned SHA-1 |
+| RDRAM     | 8 MiB (Expansion Pak)                                                                                     | the release's documented requirement; its IPL3 stores the size at `0x800003F0`                                                |
+| Video     | NTSC                                                                                                      | release region                                                                                                                |
+| Entry     | `0x80000400`                                                                                              | cartridge header                                                                                                              |
+| Save      | 4 Kbit EEPROM                                                                                             | the release's documented save type; the game sends an EEPROM status request on joybus channel 4 during boot                   |
+| Microcode | F3DEX2, "F3DEX fifo 2.07" (Yasumoto 1998), plus L3DEX                                                     | version strings in RDRAM after the game inflates its code; its graphics tasks write RDP commands to a FIFO in RDRAM           |
 
 **Delivery: site.** The recipe pins the image (`roms/n64/dk64/`) alongside the console PIF boot IMEM (`roms/n64/console/pif-boot-imem.bin`), and DK64 is packaged and verified for the site like Super Mario 64.
 

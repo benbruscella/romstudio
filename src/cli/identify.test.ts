@@ -36,10 +36,21 @@ test('an N64 raw chip filename is identified from its byte-swapped cartridge hea
   canonical.set(new TextEncoder().encode('SUPER MARIO 64      '), 0x20);
   canonical.set(new TextEncoder().encode('NSMP'), 0x3b);
   const bytes = Uint8Array.from(canonical, (_, index) => canonical[index ^ 1]!);
-  const result = identifyBytes('nus-nsmp-0.u1', bytes);
+  const result = identifyBytes('nus-nsmp-0.u1', bytes, [
+    {
+      game: 'n64/sm64',
+      title: 'Super Mario 64 — Europe',
+      system: 'n64',
+      role: 'rom',
+      sha256: sha256(canonical),
+      canonicalSha256: sha256(canonical),
+    },
+  ]);
   assert.equal(result.format, 'n64-cartridge');
   assert.equal(result.details.byteOrder, 'byte-swapped-16');
   assert.equal(result.details.title, 'SUPER MARIO 64');
   assert.equal(result.details.canonicalSha256, sha256(canonical));
+  assert.equal(result.matches.length, 1);
+  assert.equal(result.matches[0]!.game, 'n64/sm64');
   assert.deepEqual(result.systems, ['n64']);
 });

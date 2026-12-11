@@ -7,14 +7,14 @@
   "mediaDirectory": "roms/n64/dk64",
   "media": [
     {
-      "name": "Donkey Kong 64 (USA).z64",
+      "name": "nus-ndoe-0.u1",
       "role": "rom",
-      "sha256": "b6347d9f1f75d38a88d829b4f80b1acf0d93344170a5fbe9546c484dae416ce3"
+      "sha256": "5778c9ef72ef269cdcc52333710a79961a343b1f01d12189d1dbe94df3cbabed"
     }
   ],
   "cartridge": {
     "bytes": 33554432,
-    "byteOrder": "big-endian",
+    "byteOrder": "byte-swapped-16",
     "gameCode": "NDOE",
     "revision": 0,
     "canonicalSha256": "b6347d9f1f75d38a88d829b4f80b1acf0d93344170a5fbe9546c484dae416ce3",

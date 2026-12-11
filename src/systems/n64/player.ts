@@ -6,7 +6,13 @@ import { lowRegisterWord } from '../../runtime/register-words.js';
 import { clearN64Trace, type N64Launch } from './checkpoint.js';
 import { N64Controls } from './input.js';
 import { renderN64ColorImage } from './render.js';
-import { DisplaySink, Fast3dTasks, fast3dMicrocode, f3dex2Microcode } from './fast3d.js';
+import {
+  DisplaySink,
+  Fast3dTasks,
+  fast3dMicrocode,
+  f3dexNonMicrocode,
+  f3dex2Microcode,
+} from './fast3d.js';
 import { AspMainTasks } from './aspmain.js';
 import { NAspMainTasks } from './n-aspmain.js';
 import { RdpStreamSink, type RdpFrame } from './rdp-stream.js';
@@ -94,15 +100,16 @@ export class N64Player {
         ? new RdpStreamSink(memory.ram.bytes, memory.display, stream)
         : new DisplaySink(memory.display);
     const graphics = new Fast3dTasks(memory.ram.bytes, sink, fast3dMicrocode),
+      f3dexNon = new Fast3dTasks(memory.ram.bytes, sink, f3dexNonMicrocode),
       f3dex2 = new Fast3dTasks(memory.ram.bytes, sink, f3dex2Microcode),
       audio = new AspMainTasks(memory.ram.bytes, this.system.rsp.vector),
       nAudio = new NAspMainTasks(memory.ram.bytes, this.system.rsp.vector);
-    // OSTask type: 1 graphics (Fast3D / F3DEX2), 2 audio (aspMain / n_aspMain). Each
+    // OSTask type: 1 graphics (Fast3D / F3DEX / F3DEX2), 2 audio (aspMain / n_aspMain). Each
     // declines tasks it does not recognize, which then run the original microcode.
     this.system.enableTaskHandler((dmem) => {
       const type = dmem.getUint32(0xfc0, false);
       if (type === 1) {
-        return graphics.run(dmem) || f3dex2.start(dmem);
+        return graphics.run(dmem) || f3dexNon.run(dmem) || f3dex2.start(dmem);
       }
       return type === 2 && (audio.run(dmem) || nAudio.run(dmem));
     });

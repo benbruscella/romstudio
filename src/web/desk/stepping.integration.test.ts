@@ -73,7 +73,7 @@ for (const key of ['nes/smb', 'nes/tetris', 'c64/lemmings', 'c64/nebulus', 'c64/
   });
 }
 
-for (const key of ['n64/sm64', 'n64/dk64']) {
+for (const key of ['n64/sm64', 'n64/dk64', 'n64/quake64']) {
   test(`${key}: Desk ticks match ordinary reference-tier frames`, async (context) => {
     const directory = await packaged(key);
     if (!directory) {
