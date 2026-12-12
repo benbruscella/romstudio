@@ -73,4 +73,18 @@ export class FrameClock {
     this.frames++;
     return true;
   }
+  snapshot() {
+    return {
+      frames: this.frames,
+      deadline: this.deadline,
+      open: this.open,
+      operations: this.operations,
+    };
+  }
+  restore(state: ReturnType<FrameClock['snapshot']>): void {
+    this.frames = state.frames;
+    this.deadline = state.deadline;
+    this.open = state.open;
+    this.operations = state.operations;
+  }
 }

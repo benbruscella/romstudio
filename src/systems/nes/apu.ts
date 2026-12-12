@@ -140,4 +140,15 @@ export class NesApu {
       frame: this.frame.snapshot(),
     };
   }
+  restore(state: ReturnType<NesApu['snapshot']>): void {
+    this.cycle = state.cycle;
+    this.registers.set(state.registers);
+    this.writes = state.writes;
+    this.pulses[0].restore(state.pulses[0]!);
+    this.pulses[1].restore(state.pulses[1]!);
+    this.triangle.restore(state.triangle);
+    this.noise.restore(state.noise);
+    this.dmc.restore(state.dmc);
+    this.frame.restore(state.frame);
+  }
 }

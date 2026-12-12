@@ -3,8 +3,9 @@ import type { Vr4300Block } from '../system.js';
 import type { N64Launch } from '../checkpoint.js';
 import type { Vr4300Machine, Vr4300Program } from '../../../runtime/vr4300.js';
 import type { RspMachine, RspProgram } from '../../../runtime/rsp.js';
-import { clearN64Trace } from '../checkpoint.js';
-import { describeTick, n64DeskRead, n64DeskState } from './desk.js';
+import { clearN64Trace, compactN64Checkpoint, type N64Checkpoint } from '../checkpoint.js';
+import { describeTick, n64DeskInspectPixel, n64DeskRead, n64DeskState } from './desk.js';
+import type { DeskCheckpoint } from '../../../web/desk/types.js';
 import type { N64RouteEvent } from '../input.js';
 import { n64Pacing } from './protocol.js';
 import type {
@@ -64,6 +65,37 @@ const stamp = () => performance.timeOrigin + performance.now();
 let tier: N64ExecutionTier = 'reference',
   desk = false,
   deskInterrupted = false;
+const maxDeskCheckpoints = 8;
+let nextDeskCheckpointId = 1;
+const deskHistory: (DeskCheckpoint & {
+  state: N64Checkpoint;
+  ram: Uint8Array;
+  signal: Uint8Array;
+})[] = [];
+function recordDeskCheckpoint(label: string): void {
+  if (!player) {
+    return;
+  }
+  const s = player.system;
+  const frame = s.memory.display.fullSyncs;
+  const pc = s.cpu.pc >>> 0;
+  const last = deskHistory[deskHistory.length - 1];
+  if (last && last.frame === frame && last.pc === pc) {
+    return;
+  }
+  deskHistory.push({
+    id: nextDeskCheckpointId++,
+    frame,
+    pc,
+    label,
+    state: compactN64Checkpoint(s),
+    ram: s.memory.ram.bytes.slice(),
+    signal: s.memory.signal.memory.slice(),
+  });
+  if (deskHistory.length > maxDeskCheckpoints) {
+    deskHistory.shift();
+  }
+}
 // Play tier: a parallel worker draws streamed graphics tasks. At most two
 // tasks may wait for drawing, which keeps machine time tied to real frames.
 // Each task goes to every band worker; a task is drawn when all bands reply.
@@ -161,6 +193,7 @@ function reset(): void {
   }
   generation++;
   clearDrawing();
+  deskHistory.length = 0;
   tier = 'reference';
   if (assets.tier === 'play' && !desk) {
     enterPlayTier();
@@ -642,6 +675,7 @@ async function deskRequest(
         last =
           'Switched from the play tier to the reference tier at a frame boundary; the next frame redraws the picture.';
       }
+      recordDeskCheckpoint('Opened Desk');
       return { value: state(last), pixels: p.pixels() };
     }
     case 'close':
@@ -661,15 +695,40 @@ async function deskRequest(
       return { value: n64DeskRead(p, request.space, request.address, request.length) };
     case 'restart':
       reset();
+      recordDeskCheckpoint('Restarted');
       return {
         value: n64DeskState(player, tierLabel(), 'Restarted from the launch checkpoint, paused.'),
         pixels: player.pixels(),
       };
+    case 'checkpoints':
+      return {
+        value: deskHistory.map(({ id, frame, pc, label }) => ({ id, frame, pc, label })),
+      };
+    case 'rewind': {
+      const index = deskHistory.findIndex((item) => item.id === request.id);
+      if (index < 0) {
+        throw new Error('Checkpoint not found.');
+      }
+      const chosen = deskHistory[index]!;
+      s.memory.ram.bytes.set(chosen.ram);
+      s.memory.signal.memory.set(chosen.signal);
+      s.restore(chosen.state);
+      p.gap = undefined;
+      deskHistory.splice(index + 1);
+      return {
+        value: state(`Rewound to FullSync ${chosen.frame} ($${hex8(chosen.pc)}).`),
+        pixels: p.pixels(),
+      };
+    }
+    case 'inspectPixel':
+      return { value: n64DeskInspectPixel(p, request.x, request.y) };
     case 'step': {
       const before = { cpu: s.cpu.pc >>> 0, rsp: s.memory.signal.pc & 0xffc };
       if (request.kind === 'frame') {
+        recordDeskCheckpoint(`FullSync ${s.memory.display.fullSyncs}`);
         const sync = s.memory.display.fullSyncs;
         const { result, ticks } = runTicks(() => s.memory.display.fullSyncs !== sync);
+        recordDeskCheckpoint(`FullSync ${s.memory.display.fullSyncs}`);
         return {
           value: state(
             result === 'gap'
@@ -712,6 +771,7 @@ async function deskRequest(
     }
     case 'run': {
       const breakpoints = new Set(request.breakpoints.map((address) => address >>> 0));
+      recordDeskCheckpoint(`Before run (F${s.memory.display.fullSyncs})`);
       deskInterrupted = false;
       let reason: 'breakpoint' | 'frames' | 'gap' = 'frames';
       for (let frame = 0; frame < request.frames; frame++) {
@@ -729,6 +789,9 @@ async function deskRequest(
           highLevelTasks: s.executionStats.highLevelTasks,
           ...(p.gap ? { gap: p.gap } : {}),
         });
+        if (frame > 0 && frame % 5 === 0) {
+          recordDeskCheckpoint(`FullSync ${s.memory.display.fullSyncs}`);
+        }
         if (result === 'breakpoint' || result === 'gap') {
           reason = result;
           break;
@@ -739,6 +802,11 @@ async function deskRequest(
           break;
         }
       }
+      recordDeskCheckpoint(
+        reason === 'breakpoint'
+          ? `Break F${s.memory.display.fullSyncs}`
+          : `Paused F${s.memory.display.fullSyncs}`,
+      );
       const last =
         reason === 'breakpoint'
           ? `Breakpoint at $${hex8(s.cpu.pc)}.`

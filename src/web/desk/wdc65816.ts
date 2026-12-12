@@ -1,6 +1,6 @@
 import type { Wdc65816Machine } from '../../runtime/wdc65816.js';
 import type { SnesPlayer } from '../../systems/snes/player.js';
-import type { DeskRun, DeskState, DeskStepKind, DeskTarget } from './types.js';
+import type { DeskCheckpoint, DeskRun, DeskState, DeskStepKind, DeskTarget } from './types.js';
 
 const hex = (value: number, width = 2) => value.toString(16).toUpperCase().padStart(width, '0');
 
@@ -100,12 +100,35 @@ export function wdc65816Desk(options: {
 }): DeskTarget {
   const tier = 'reference (the only tier for this system)';
   let interrupted = false;
+  const maxCheckpoints = 20;
+  let nextCheckpointId = 1;
+  const history: (DeskCheckpoint & { snapshot: ReturnType<SnesPlayer['snapshot']> })[] = [];
   const host = (): SnesPlayer => {
     const value = options.host();
     if (!value) {
       throw new Error('The game has not started.');
     }
     return value;
+  };
+  const recordCheckpoint = (label: string) => {
+    const h = options.host();
+    if (!h) {
+      return;
+    }
+    const last = history[history.length - 1];
+    if (last && last.frame === h.frames && last.pc === h.system.cpu.pc24) {
+      return;
+    }
+    history.push({
+      id: nextCheckpointId++,
+      frame: h.frames,
+      pc: h.system.cpu.pc24,
+      label,
+      snapshot: h.snapshot(),
+    });
+    if (history.length > maxCheckpoints) {
+      history.shift();
+    }
   };
   const state = (last?: string) => wdc65816State(host(), tier, last);
 
@@ -127,6 +150,7 @@ export function wdc65816Desk(options: {
     ],
     async open() {
       options.pause();
+      recordCheckpoint('Opened Desk');
       return state('Paused at frame boundary.');
     },
     async close() {
@@ -138,8 +162,10 @@ export function wdc65816Desk(options: {
     async step(kind: DeskStepKind) {
       const h = host();
       if (kind === 'frame') {
+        recordCheckpoint(`Frame ${h.frames}`);
         h.advanceFrame();
         options.picture();
+        recordCheckpoint(`Frame ${h.frames}`);
         return state(`Ran to frame ${h.frames}.`);
       }
       const before = h.system.cpu.pc24;
@@ -150,6 +176,7 @@ export function wdc65816Desk(options: {
     async run(request: DeskRun) {
       const h = host();
       const breaks = new Set(request.breakpoints);
+      recordCheckpoint(`Before run (F${h.frames})`);
       interrupted = false;
       let hit = false;
       let ran = 0;
@@ -166,8 +193,12 @@ export function wdc65816Desk(options: {
           break;
         }
         ran++;
+        if (ran % 10 === 0) {
+          recordCheckpoint(`Frame ${h.frames}`);
+        }
       }
       options.picture();
+      recordCheckpoint(hit ? `Break F${h.frames}` : `Paused F${h.frames}`);
       const reason = h.gap ? 'gap' : hit ? 'breakpoint' : 'frames';
       return {
         ...state(
@@ -202,7 +233,27 @@ export function wdc65816Desk(options: {
       options.restart();
       options.pause();
       options.picture();
+      history.length = 0;
+      recordCheckpoint('Restarted');
       return state('Restarted.');
+    },
+    async checkpoints() {
+      return history.map(({ id, frame, pc, label }) => ({ id, frame, pc, label }));
+    },
+    async rewind(id: number) {
+      const h = host();
+      const index = history.findIndex((item) => item.id === id);
+      if (index < 0) {
+        throw new Error('Checkpoint not found.');
+      }
+      const chosen = history[index]!;
+      h.restore(chosen.snapshot);
+      history.splice(index + 1);
+      options.picture();
+      return state(`Rewound to frame ${chosen.frame} ($${hex(chosen.pc, 6)}).`);
+    },
+    async inspectPixel(x: number, y: number) {
+      return host().inspectPixel(x, y);
     },
   };
 }

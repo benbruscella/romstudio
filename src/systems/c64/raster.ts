@@ -192,4 +192,46 @@ export class C64RasterDisplay {
       }
     }
   }
+  snapshot() {
+    return {
+      pixels: this.pixels.slice(),
+      foreground: this.foreground.slice(),
+      line: this.line,
+      phase: this.phase,
+      sprites: this.sprites.map((s) => ({
+        active: s.active,
+        row: s.row,
+        repeat: s.repeat,
+        data: [...s.data],
+      })),
+      characters: this.characters.slice(),
+      colours: this.colours.slice(),
+      row: this.row,
+      base: this.base,
+      display: this.display,
+      den: this.den,
+      frames: this.frames,
+    };
+  }
+  restore(state: ReturnType<C64RasterDisplay['snapshot']>): void {
+    this.pixels.set(state.pixels);
+    this.foreground.set(state.foreground);
+    this.line = state.line;
+    this.phase = state.phase;
+    for (let i = 0; i < 8; i++) {
+      const src = state.sprites[i]!;
+      const dst = this.sprites[i]!;
+      dst.active = src.active;
+      dst.row = src.row;
+      dst.repeat = src.repeat;
+      dst.data = [...src.data];
+    }
+    this.characters.set(state.characters);
+    this.colours.set(state.colours);
+    this.row = state.row;
+    this.base = state.base;
+    this.display = state.display;
+    this.den = state.den;
+    this.frames = state.frames;
+  }
 }

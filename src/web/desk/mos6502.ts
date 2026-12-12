@@ -1,6 +1,13 @@
 import type { Machine } from '../../runtime/mos6502.js';
 import type { RecoveryGap } from '../../runtime/frame.js';
-import type { DeskRun, DeskState, DeskStepKind, DeskTarget } from './types.js';
+import type {
+  DeskCheckpoint,
+  DeskPixelInfo,
+  DeskRun,
+  DeskState,
+  DeskStepKind,
+  DeskTarget,
+} from './types.js';
 
 /** What the C64 and NES players expose to ROM Desk. */
 export interface Mos6502DeskHost {
@@ -12,6 +19,9 @@ export interface Mos6502DeskHost {
   runFrame(stop?: (machine: Machine) => boolean): boolean;
   peek(address: number): number | undefined;
   identity(address: number): string;
+  snapshot?(): unknown;
+  restore?(state: unknown): void;
+  inspectPixel?(x: number, y: number): DeskPixelInfo | undefined;
 }
 
 const hex = (value: number, width = 2) => value.toString(16).toUpperCase().padStart(width, '0');
@@ -82,12 +92,35 @@ export function mos6502Desk(options: {
 }): DeskTarget {
   const tier = 'reference (the only tier for this system)';
   let interrupted = false;
+  const maxCheckpoints = 20;
+  let nextCheckpointId = 1;
+  const history: (DeskCheckpoint & { snapshot: unknown })[] = [];
   const host = () => {
     const value = options.host();
     if (!value) {
       throw new Error('The game has not started.');
     }
     return value;
+  };
+  const recordCheckpoint = (label: string) => {
+    const h = options.host();
+    if (!h?.snapshot) {
+      return;
+    }
+    const last = history[history.length - 1];
+    if (last && last.frame === h.clock.frames && last.pc === h.machine.pc) {
+      return;
+    }
+    history.push({
+      id: nextCheckpointId++,
+      frame: h.clock.frames,
+      pc: h.machine.pc,
+      label,
+      snapshot: h.snapshot(),
+    });
+    if (history.length > maxCheckpoints) {
+      history.shift();
+    }
   };
   const describe = (before: { pc: number; instructions: number; cycles: number }) => {
     const m = host().machine;
@@ -112,6 +145,7 @@ export function mos6502Desk(options: {
     memory: [{ id: 'cpu', label: 'CPU address space', start: 0, size: 65536 }],
     async open() {
       options.pause();
+      recordCheckpoint('Opened Desk');
       return mos6502State(host(), tier, 'Paused at a frame boundary.');
     },
     async close() {
@@ -128,6 +162,9 @@ export function mos6502Desk(options: {
       if (h.gap || h.outcome) {
         return mos6502State(h, tier, 'Execution has ended; restart to continue.');
       }
+      if (kind === 'frame') {
+        recordCheckpoint(`Frame ${h.clock.frames}`);
+      }
       let last: string;
       if (kind === 'frame') {
         h.runFrame();
@@ -142,11 +179,15 @@ export function mos6502Desk(options: {
         last = describe(before) + (completed ? ' The frame completed.' : '');
       }
       options.picture();
+      if (kind === 'frame') {
+        recordCheckpoint(`Frame ${h.clock.frames}`);
+      }
       return mos6502State(h, tier, last);
     },
     async run(request: DeskRun) {
       const h = host(),
         breakpoints = new Set(request.breakpoints);
+      recordCheckpoint(`Before run (F${h.clock.frames})`);
       interrupted = false;
       let first = true;
       for (let frame = 0; frame < request.frames; frame++) {
@@ -158,10 +199,14 @@ export function mos6502Desk(options: {
           return breakpoints.has(m.pc);
         });
         options.picture();
+        if (frame > 0 && frame % 10 === 0) {
+          recordCheckpoint(`Frame ${h.clock.frames}`);
+        }
         if (h.gap || h.outcome) {
           return { ...mos6502State(h, tier, 'Execution ended.'), stopped: 'gap' as const };
         }
         if (!completed) {
+          recordCheckpoint(`Break F${h.clock.frames}`);
           return {
             ...mos6502State(h, tier, `Breakpoint at $${hex(h.machine.pc, 4)}.`),
             stopped: 'breakpoint' as const,
@@ -173,6 +218,7 @@ export function mos6502Desk(options: {
           break;
         }
       }
+      recordCheckpoint(`Paused F${h.clock.frames}`);
       return { ...mos6502State(h, tier, 'Paused after running.'), stopped: 'frames' as const };
     },
     interrupt() {
@@ -185,7 +231,30 @@ export function mos6502Desk(options: {
     async restart() {
       options.restart();
       options.pause();
+      history.length = 0;
+      recordCheckpoint('Restarted');
       return mos6502State(host(), tier, 'Restarted from the launch checkpoint, paused.');
+    },
+    async checkpoints() {
+      return history.map(({ id, frame, pc, label }) => ({ id, frame, pc, label }));
+    },
+    async rewind(id: number) {
+      const h = host();
+      if (!h.restore) {
+        throw new Error('Rewind is unavailable for this target.');
+      }
+      const index = history.findIndex((item) => item.id === id);
+      if (index < 0) {
+        throw new Error('Checkpoint not found.');
+      }
+      const chosen = history[index]!;
+      h.restore(chosen.snapshot);
+      history.splice(index + 1);
+      options.picture();
+      return mos6502State(h, tier, `Rewound to frame ${chosen.frame} ($${hex(chosen.pc, 4)}).`);
+    },
+    async inspectPixel(x: number, y: number) {
+      return host().inspectPixel?.(x, y);
     },
   };
   return target;

@@ -1,6 +1,7 @@
 import { FrameClock, type RecoveryGap } from '../../runtime/frame.js';
 import { type Machine } from '../../runtime/mos6502.js';
-import { restoreC64, type C64Checkpoint } from './snapshot.js';
+import type { DeskPixelInfo } from '../../web/desk/types.js';
+import { captureC64, restoreC64, type C64Checkpoint } from './snapshot.js';
 import { C64RasterDisplay } from './raster.js';
 import type { C64SystemBus } from './system.js';
 import { SidAudio } from './sid-audio.js';
@@ -116,5 +117,153 @@ export class C64Player<Input, Result = never> {
             : 'RAM';
     const hex = port.toString(16).padStart(2, '0').toUpperCase();
     return `${region} · port $01=$${hex} · code epoch ${this.bus.epoch}`;
+  }
+  /** In-memory rewind snapshot for ROM Desk. */
+  snapshot() {
+    return {
+      checkpoint: captureC64(this.bus, this.machine),
+      display: this.display.snapshot(),
+      clock: this.clock.snapshot(),
+      controlFrames: this.controlFrames,
+      logicTicks: this.logicTicks,
+      outcome: this.outcome,
+      gap: this.gap ? { ...this.gap } : undefined,
+      epoch: this.bus.epoch,
+    };
+  }
+  restore(state: ReturnType<C64Player<Input, Result>['snapshot']>): void {
+    const cp = state.checkpoint;
+    this.bus.bytes.set(cp.ram);
+    this.bus.known.set(cp.known);
+    Object.assign(this.machine, cp.cpu);
+    Object.assign(this.bus.vic, {
+      cycles: cp.vic.cycles,
+      rasterCompare: cp.vic.rasterCompare,
+      irqFlags: cp.vic.irqFlags,
+      irqMask: cp.vic.irqMask,
+    });
+    this.bus.vic.registers.set(cp.vic.registers);
+    for (const [cia, data] of [
+      [this.bus.cia1, cp.cia1],
+      [this.bus.cia2, cp.cia2],
+    ] as const) {
+      cia.registers.set(data.registers);
+      Object.assign(cia.a, data.a);
+      Object.assign(cia.b, data.b);
+      cia.pending = data.pending;
+      cia.mask = data.mask;
+      cia.inputA = data.inputA;
+      cia.inputB = data.inputB;
+      cia.space = data.space;
+      cia.pressedKeys.clear();
+      for (const key of data.pressedKeys) {
+        cia.pressedKeys.add(key);
+      }
+    }
+    this.bus.colour.set(cp.colour);
+    this.bus.sid.set(cp.sid);
+    this.bus.clock = cp.clock;
+    this.bus.sidBusValue = cp.sidBusValue;
+    this.bus.sidWriteCount = cp.sidWriteCount;
+    this.bus.irqEntries = cp.irqEntries;
+    this.bus.defaultIrqCalls = cp.defaultIrqCalls;
+    this.bus.epoch = state.epoch;
+    this.display.restore(state.display);
+    this.clock.restore(state.clock);
+    this.controlFrames = state.controlFrames;
+    this.logicTicks = state.logicTicks;
+    this.outcome = state.outcome;
+    this.gap = state.gap ? { ...state.gap } : undefined;
+  }
+  /** Click-a-Pixel Archaeology for C64 VIC-II (320×200 active area). */
+  inspectPixel(x: number, y: number): DeskPixelInfo | undefined {
+    const width = 320;
+    const height = 200;
+    if (x < 0 || y < 0 || x >= width || y >= height) {
+      return undefined;
+    }
+    const idx = (y * width + x) * 4;
+    const r = this.display.pixels[idx] ?? 0;
+    const g = this.display.pixels[idx + 1] ?? 0;
+    const b = this.display.pixels[idx + 2] ?? 0;
+    const a = this.display.pixels[idx + 3] ?? 255;
+    const hex2 = (v: number) => (v & 0xff).toString(16).toUpperCase().padStart(2, '0');
+    const hex4 = (v: number) => (v & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+    const reg = this.bus.vic.registers;
+    const bank = (~this.bus.cia2.read(0) & 3) * 0x4000;
+    const screenBase = bank + ((reg[0x18]! & 0xf0) << 6);
+    const bitmapMode = (reg[0x11]! & 0x20) !== 0;
+    const multicolor = (reg[0x16]! & 0x10) !== 0;
+    const ecm = (reg[0x11]! & 0x40) !== 0;
+    const mode = bitmapMode
+      ? multicolor
+        ? 'Multicolor bitmap'
+        : 'Standard bitmap'
+      : ecm
+        ? 'Extended color text'
+        : multicolor
+          ? 'Multicolor text'
+          : 'Standard text';
+    const col = x >> 3;
+    const row = y >> 3;
+    const cell = row * 40 + col;
+    const screenAddr = (screenBase + cell) & 0xffff;
+    const screenByte = this.bus.bytes[screenAddr] ?? 0;
+    const colourVal = (this.bus.colour[cell] ?? 0) & 0x0f;
+    const dataAddr = bitmapMode
+      ? (bank + ((reg[0x18]! & 0x08) << 10) + cell * 8 + (y & 7)) & 0xffff
+      : (bank + ((reg[0x18]! & 0x0e) << 10) + screenByte * 8 + (y & 7)) & 0xffff;
+    const enabled = reg[0x15]!;
+    const msbX = reg[0x10]!;
+    const expX = reg[0x1d]!;
+    const expY = reg[0x17]!;
+    const hits: string[] = [];
+    for (let sp = 0; sp < 8; sp++) {
+      if (!(enabled & (1 << sp))) {
+        continue;
+      }
+      const sx = (reg[sp * 2]! | (msbX & (1 << sp) ? 256 : 0)) - 24;
+      const sy = reg[sp * 2 + 1]! - 50;
+      const sw = expX & (1 << sp) ? 48 : 24;
+      const sh = expY & (1 << sp) ? 42 : 21;
+      if (x >= sx && x < sx + sw && y >= sy && y < sy + sh) {
+        const ptr = this.bus.bytes[(screenBase + 0x3f8 + sp) & 0xffff] ?? 0;
+        hits.push(`#${sp} (ptr $${hex2(ptr)})`);
+      }
+    }
+    const hexColor = `#${hex2(r)}${hex2(g)}${hex2(b)}`;
+    return {
+      x,
+      y,
+      width,
+      height,
+      rgba: [r, g, b, a],
+      hex: hexColor,
+      summary: `VIC-II ${mode} · cell (${col}, ${row}) · Screen $${hex4(screenAddr)}`,
+      details: [
+        { name: 'Coordinates', value: `(${x}, ${y}) · tile (${col}, ${row})` },
+        { name: 'RGB', value: `${hexColor} (${r}, ${g}, ${b})` },
+        {
+          name: 'VIC-II mode',
+          value: `${mode} ($D011=$${hex2(reg[0x11]!)}, $D016=$${hex2(reg[0x16]!)})`,
+        },
+        { name: 'VIC bank', value: `$${hex4(bank)} (screen $${hex4(screenBase)})` },
+        { name: 'Screen RAM', value: `$${hex4(screenAddr)} = $${hex2(screenByte)}` },
+        {
+          name: 'Color RAM',
+          value: `$${hex4(0xd800 + cell)} = $${colourVal.toString(16).toUpperCase()}`,
+        },
+        {
+          name: bitmapMode ? 'Bitmap byte' : 'Glyph byte',
+          value: `$${hex4(dataAddr)} = $${hex2(this.bus.bytes[dataAddr] ?? 0)}`,
+        },
+        { name: 'Sprites at pixel', value: hits.length ? hits.join(', ') : 'None' },
+      ],
+      memory: {
+        space: 'cpu',
+        address: screenAddr,
+        label: `Jump to Screen RAM $${hex4(screenAddr)}`,
+      },
+    };
   }
 }

@@ -246,4 +246,28 @@ export class NesSystemBus implements Bus {
       index2: this.index2,
     };
   }
+  restore(state: ReturnType<NesSystemBus['snapshot']>): void {
+    this.clock = state.clock;
+    this.ppuFraction = state.ppuFraction;
+    this.openBus = state.openBus;
+    this.irqEntries = state.irqEntries;
+    this.nmiEntries = state.nmiEntries;
+    this.dmcStallCycles = state.dmcStallCycles;
+    this.dmaPending = state.dmaPending;
+    this.ram.set(state.ram);
+    this.apu.restore(state.apu);
+    Object.assign(this.cartridge.registers, state.mapper);
+    this.cartridge.ram.set(state.prgRam);
+    if (this.cartridge.chrRam && state.chrRam.length) {
+      this.cartridge.chr.set(state.chrRam);
+    }
+    this.ppu.restore(state.ppu);
+    this.pad1 = state.pad1;
+    this.pad2 = state.pad2;
+    this.strobe = state.strobe;
+    this.shift1 = state.shift1;
+    this.shift2 = state.shift2;
+    this.index1 = state.index1;
+    this.index2 = state.index2;
+  }
 }

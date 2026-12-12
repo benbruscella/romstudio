@@ -137,4 +137,14 @@ export class NesApuFrame {
       halfClocks: this.halfClocks,
     };
   }
+  restore(state: ReturnType<NesApuFrame['snapshot']>): void {
+    this.cycle = state.cycle;
+    this.fiveStep = state.fiveStep;
+    this.inhibit = state.inhibit;
+    this.irq = state.irq;
+    this.resetAt = state.resetAt;
+    this.quarterClocks = state.quarterClocks;
+    this.halfClocks = state.halfClocks;
+    this.nextMark = this.computeNextMark();
+  }
 }

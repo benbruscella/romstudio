@@ -10,7 +10,12 @@ import type { Mos6502DeskHost } from './mos6502.js';
 import { N64Player } from '../../systems/n64/player.js';
 import { SnesPlayer, type SnesPackageLaunch } from '../../systems/snes/player.js';
 import type { Wdc65816Program } from '../../runtime/wdc65816.js';
-import { clearN64Trace, type N64Launch } from '../../systems/n64/checkpoint.js';
+import {
+  clearN64Trace,
+  compactN64Checkpoint,
+  type N64Launch,
+} from '../../systems/n64/checkpoint.js';
+import { n64DeskInspectPixel } from '../../systems/n64/web/desk.js';
 import type { Vr4300Program } from '../../runtime/vr4300.js';
 import type { RspProgram } from '../../runtime/rsp.js';
 import { createHash } from 'node:crypto';
@@ -72,6 +77,27 @@ for (const key of ['nes/smb', 'nes/tetris', 'c64/lemmings', 'c64/nebulus', 'c64/
       Array.from({ length: 65536 }, (_, address) => host.peek(address) ?? -1);
     assert.deepEqual(memory(b), memory(a));
     assert.equal(b.controlFrames, a.controlFrames);
+    // Verify Rewind snapshot/restore and Click-a-Pixel Archaeology.
+    if (a.snapshot && a.restore) {
+      const snap = a.snapshot();
+      const beforePc = a.machine.pc;
+      const beforeFrame = a.clock.frames;
+      ordinary.advanceFrame();
+      ordinary.advanceFrame();
+      assert.equal(a.clock.frames, beforeFrame + 2);
+      a.restore(snap);
+      assert.equal(a.clock.frames, beforeFrame);
+      assert.equal(a.machine.pc, beforePc);
+      assert.deepEqual(memory(a), memory(b));
+    }
+    if (a.inspectPixel) {
+      const info = a.inspectPixel(100, 100);
+      assert.ok(info, `${key} pixel archaeology returns details`);
+      assert.equal(info.x, 100);
+      assert.equal(info.y, 100);
+      assert.match(info.hex, /^#[0-9A-F]{6}$/);
+      assert.ok(info.details.length >= 4);
+    }
   });
 }
 
@@ -138,6 +164,22 @@ for (const key of ['n64/sm64', 'n64/dk64', 'n64/quake64']) {
     const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
     assert.equal(digest(b.memory.ram.bytes), digest(a.memory.ram.bytes), 'RDRAM');
     assert.equal(digest(b.memory.signal.memory), digest(a.memory.signal.memory), 'RSP memories');
+    // Verify N64 Pixel Archaeology and Rewind restore.
+    const px = n64DeskInspectPixel(ordinary, 160, 120);
+    assert.ok(px, `${key} pixel archaeology returns details`);
+    assert.match(px.hex, /^#[0-9A-F]{6}$/);
+    assert.ok(px.memory?.space === 'rdram');
+    const cpState = compactN64Checkpoint(a);
+    const cpRam = a.memory.ram.bytes.slice();
+    const cpSig = a.memory.signal.memory.slice();
+    const savedTicks = a.ticks;
+    ordinary.advance(100);
+    assert.ok(a.ticks > savedTicks);
+    a.memory.ram.bytes.set(cpRam);
+    a.memory.signal.memory.set(cpSig);
+    a.restore(cpState);
+    assert.equal(a.ticks, savedTicks);
+    assert.equal(digest(a.memory.ram.bytes), digest(b.memory.ram.bytes));
   });
 }
 
@@ -173,5 +215,18 @@ for (const key of ['snes/smw']) {
     const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
     assert.equal(digest(stepped.system.bus.wram), digest(ordinary.system.bus.wram), 'WRAM');
     assert.equal(digest(stepped.system.bus.ppu.rgba), digest(ordinary.system.bus.ppu.rgba), 'RGBA');
+    // Verify SNES Rewind and Pixel Archaeology.
+    const snap = ordinary.snapshot();
+    const savedFrames = ordinary.frames;
+    ordinary.advanceFrame();
+    ordinary.advanceFrame();
+    assert.equal(ordinary.frames, savedFrames + 2);
+    ordinary.restore(snap);
+    assert.equal(ordinary.frames, savedFrames);
+    assert.equal(digest(ordinary.system.bus.wram), digest(stepped.system.bus.wram));
+    const px = ordinary.inspectPixel(128, 112);
+    assert.ok(px);
+    assert.match(px.hex, /^#[0-9A-F]{6}$/);
+    assert.equal(px.memory?.space, 'vram');
   });
 }

@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "space": "cpu",
+  "symbols": [
+    {
+      "start": 2147484032,
+      "end": 2147484043,
+      "name": "General exception vector",
+      "detail": "MIPS general exception entry at $80000180; jumps via $k0 to the libultra exception dispatcher at $8005F020.",
+      "evidence": "recovery/playback.ts observed trace"
+    },
+    {
+      "start": 2147484672,
+      "end": 2147484727,
+      "name": "Entry: clear BSS, start boot",
+      "detail": "Clears $67740 bytes of BSS starting at $80077480, sets the initial stack pointer to $800CAE00, and jumps to boot main at $80048F20.",
+      "evidence": "recovery/playback.ts observed trace"
+    },
+    {
+      "start": 2147732192,
+      "end": 2147732299,
+      "name": "Bitstream reader (next bit)",
+      "detail": "High-frequency single-bit decoder used during compressed asset and level unpacking.",
+      "evidence": "recovery/playback.ts observed trace"
+    },
+    {
+      "start": 2147782432,
+      "end": 2147782432,
+      "name": "Boot main",
+      "detail": "Initial C entry point jumped to from $80000430 after BSS clear.",
+      "evidence": "recovery/playback.ts observed trace"
+    },
+    {
+      "start": 2147872800,
+      "end": 2147872800,
+      "name": "libultra exception dispatcher",
+      "detail": "Target of the $80000180 general exception vector handling interrupts and thread switches.",
+      "evidence": "recovery/playback.ts observed trace"
+    },
+    {
+      "start": 2147874780,
+      "end": 2147875099,
+      "name": "libultra thread context restore",
+      "detail": "Restores GPRs, COP0 EPC ($14), optional FPU registers, and MI interrupt mask ($A430000C) before ERET.",
+      "evidence": "recovery/playback.ts observed trace"
+    }
+  ]
+}

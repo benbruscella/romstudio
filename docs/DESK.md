@@ -20,6 +20,7 @@ Desk acts only on the real system adapter and the game's static translated funct
 | System  | Unit of an instruction step                                                                                                     | Frame step                  |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
 | C64/NES | One iteration of the shared frame clock: a boundary service (interrupt, input poll) or one translated 6502 instruction          | Run to the frame deadline   |
+| SNES    | One translated WDC 65C816 instruction with synchronized S-PPU scanlines and S-APU (SPC700/S-DSP) cycles                         | Run to the next VBlank      |
 | N64     | One functional machine tick: one VR4300 instruction plus any RSP instruction due at the 2:3 clock phase. Desk reports which ran | Run to the next VI FullSync |
 
 On the N64 there are separate **Step CPU** and **Step RSP** controls. Step RSP runs ticks until the RSP retires an instruction. If the RSP is halted, it first runs the CPU until it starts the next RSP task, and reports how many ticks that took. When a step enters an interrupt or exception, the status line says so. Desk never uses the idle-loop or batched RSP shortcuts while stepping. Those shortcuts are documented as unobservable, so ordinary execution and stepping reach the same state at the same tick.
@@ -33,9 +34,11 @@ C64 and NES have one tier, so Desk opens at the current instruction boundary. On
 - **Current instruction:** its address, its live bytes read from memory, and its address-space identity. That's the C64 processor-port configuration, the NES PRG mapping, or for N64 the virtual and physical address. The observed assembly comes from `observed-source.json`. If the live bytes differ from the first observed variant (for example self-modified code, or another bank), Desk says so rather than presenting the old listing as current.
 - **Generated TypeScript:** the static function `at_<address>_<opcode>` that the dispatcher runs for this exact address and opcode.
 - **Named interpretation:** where a game's docs check a routine, the game's `desk/symbols.json` names the address range and links the evidence. Unnamed code stays unnamed.
-- **Registers and flags:** 6502 A, X, Y, SP, P (NV-BDIZC), PC, cycles and instructions. VR4300 GPRs (64-bit), PC, HI/LO and key COP0 registers. RSP scalar registers and PC.
-- **Memory:** a hex view of any address in the CPU address space. On the N64 it covers RDRAM, RSP DMEM and IMEM.
+- **Registers and flags:** 6502 A, X, Y, SP, P (NV-BDIZC), PC, cycles and instructions. 65C816 16-bit A, X, Y, S, D, DBR, P (NVMXDIZC + E), plus SPC700 PC/A/X/Y/SP/PSW. VR4300 GPRs (64-bit), PC, HI/LO and key COP0 registers. RSP scalar registers and PC.
+- **Memory:** a hex view of any address in the CPU address space. On SNES it covers WRAM, PPU VRAM, LoROM and SRAM; on N64 it covers RDRAM, RSP DMEM and IMEM.
 - **Breakpoints:** CPU address breakpoints, which can also be set from a named routine. **Run** continues frame by frame, rendering each frame, until a breakpoint, gap or result.
+- **Rewind filmstrip:** snapshots are recorded as you open Desk, step frames, or run, allowing one-click rewind (`◀ Rewind` or any frame pill) across C64, NES, SNES and N64.
+- **Pixel archaeology:** clicking any pixel on the paused display canvas reports its RGB color, hardware mode, active sprites, and underlying VIC-II screen/color RAM, NES nametable/OAM, SNES S-PPU VRAM tilemap, or N64 RDP colorImage/Z-buffer RDRAM address—with a direct jump into the Memory hex view.
 - **System diagram:** a teaching diagram connecting CPU, memory, video, sound and input to the modeled devices. It's labelled as a teaching diagram, not an original electrical schematic.
 
 ## Media identification
@@ -44,4 +47,4 @@ C64 and NES have one tier, so Desk opens at the current instruction boundary. On
 
 ## Limits
 
-Desk inspects the reference tier only. It doesn't edit memory, rewind, or map pixels back to instructions; those remain [Blue sky](BLUESKY.md) ideas. Named interpretations cover only routines the game docs check.
+Desk inspects the reference tier only. It doesn't edit memory or trace a pixel back to the exact CPU/RSP instruction that drew it; those remain [Blue sky](BLUESKY.md) ideas. Named interpretations cover only routines observed and documented per title.

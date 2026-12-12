@@ -449,4 +449,27 @@ export class NesPpu {
       spriteZero: [...this.spriteZero],
     };
   }
+  restore(state: ReturnType<NesPpu['snapshot']>): void {
+    this.ctrl = state.ctrl;
+    this.mask = state.mask;
+    this.status = state.status;
+    this.oamAddress = state.oamAddress;
+    this.v = state.v;
+    this.t = state.t;
+    this.fineX = state.fineX;
+    this.secondWrite = state.secondWrite;
+    this.readBuffer = state.readBuffer;
+    this.latch = state.latch;
+    this.line = state.line;
+    this.dot = state.dot;
+    this.frames = state.frames;
+    this.nmiPending = state.nmiPending;
+    this.lineBase = state.lineBase;
+    this.nametables.set(state.nametables);
+    this.palette.set(state.palette);
+    this.oam.set(state.oam);
+    this.spriteColour.set(state.spriteColour);
+    this.spriteBehind.set(state.spriteBehind);
+    this.spriteZero.set(state.spriteZero);
+  }
 }
