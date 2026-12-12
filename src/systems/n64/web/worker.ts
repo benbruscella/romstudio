@@ -42,6 +42,7 @@ let assets:
   | undefined;
 let previousFrame = 0,
   fps = 0;
+let savedEeprom: Uint8Array | undefined, saveTimer: ReturnType<typeof setTimeout> | undefined;
 // Measurement (issue #11): timing events since the last update, and the route
 // to replay from the launch checkpoint (applied again on reset).
 let measuring = false,
@@ -110,7 +111,25 @@ function send(message: N64WorkerReply): void {
   if ('audio' in message) {
     transfer.push(message.audio.buffer as ArrayBuffer);
   }
+  if (message.type === 'save') {
+    transfer.push(message.bytes.buffer as ArrayBuffer);
+  }
   port.postMessage(message, transfer);
+}
+function scheduleSave(eeprom: Uint8Array): void {
+  if (measuring || desk) {
+    return;
+  }
+  savedEeprom = eeprom.slice();
+  if (saveTimer !== undefined) {
+    clearTimeout(saveTimer);
+  }
+  saveTimer = setTimeout(() => {
+    saveTimer = undefined;
+    if (savedEeprom) {
+      send({ type: 'save', bytes: savedEeprom.slice() });
+    }
+  }, 400);
 }
 function reset(): void {
   if (!assets) {
@@ -133,6 +152,13 @@ function reset(): void {
   if (route) {
     player.controls.setRoute(route);
   }
+  const serial = player.system.memory.serial;
+  if (!measuring && !desk && savedEeprom && savedEeprom.length === serial.eeprom.length) {
+    serial.eeprom.set(savedEeprom);
+  }
+  if (serial.eeprom.length > 0) {
+    serial.onEepromWrite = (bytes) => scheduleSave(bytes);
+  }
   generation++;
   clearDrawing();
   tier = 'reference';
@@ -143,6 +169,7 @@ function reset(): void {
     type: 'ready',
     pixels: player.pixels(),
     ramBytes: player.system.memory.ram.bytes.length,
+    eepromBytes: serial.eeprom.length,
     width: player.system.memory.display.colorImage.width,
     height: assets.launch.height,
   });
@@ -484,10 +511,18 @@ port.onmessage = (event) => {
   try {
     if (message.type === 'load') {
       rdpWorkers = message.rdpWorkers ?? 0;
+      savedEeprom = message.save ? message.save.slice() : undefined;
       void load(message.base, message.tier).catch((error) =>
         send({ type: 'error', detail: (error as Error).message }),
       );
     } else if (message.type === 'reset') {
+      reset();
+    } else if (message.type === 'clear-save') {
+      if (saveTimer !== undefined) {
+        clearTimeout(saveTimer);
+        saveTimer = undefined;
+      }
+      savedEeprom = undefined;
       reset();
     } else if (message.type === 'input') {
       if (measuring && message.mark !== undefined && player) {

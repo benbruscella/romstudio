@@ -93,6 +93,7 @@ export class N64System {
     rspRunInstructions: 0,
     deviceBatches: 0,
     highLevelTasks: 0,
+    fallbackTasks: 0,
     blocks: 0,
     blockInstructions: 0,
   };
@@ -199,6 +200,9 @@ export class N64System {
         }
         this.finishHighLevelTask();
         return;
+      }
+      if (this.taskHandler) {
+        this.executionStats.fallbackTasks++;
       }
       this.rsp.enter(signal.pc);
     };

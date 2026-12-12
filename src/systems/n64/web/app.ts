@@ -1,5 +1,7 @@
 import { BrowserAudio } from '../../../web/audio.js';
+import { sampleN64Gamepad } from '../../../web/gamepad.js';
 import { browserKey } from '../../../web/keyboard.js';
+import { deleteSave, loadSave, writeSave } from '../../../web/saves.js';
 import { deskView } from '../../../web/desk/view.js';
 import type { DeskRun, DeskState, DeskStepKind, DeskTarget } from '../../../web/desk/types.js';
 import { n64AudioHeadroomSeconds } from './protocol.js';
@@ -36,7 +38,8 @@ let worker: Worker | undefined,
   running = false,
   sound = true,
   smoothDisplay = true,
-  restart = false;
+  restart = false,
+  saveKey = '';
 
 function applyDisplayFilter(smooth: boolean, persist = true): void {
   smoothDisplay = smooth;
@@ -360,22 +363,11 @@ function input(): void {
   let stickX = 0,
     stickY = 0;
   if (pad) {
-    stickX = Math.abs(pad.axes[0] ?? 0) > 0.15 ? (pad.axes[0] ?? 0) * 80 : 0;
-    stickY = Math.abs(pad.axes[1] ?? 0) > 0.15 ? -(pad.axes[1] ?? 0) * 80 : 0;
-    for (const [button, code] of [
-      [0, 'Space'],
-      [1, 'KeyX'],
-      [6, 'ShiftLeft'],
-      [5, 'ShiftRight'],
-      [9, 'Enter'],
-      [12, 'ArrowUp'],
-      [13, 'ArrowDown'],
-      [14, 'ArrowLeft'],
-      [15, 'ArrowRight'],
-    ] as const) {
-      if (pad.buttons[button]?.pressed) {
-        keys.add(code);
-      }
+    const sampled = sampleN64Gamepad(pad);
+    stickX = sampled.stickX;
+    stickY = sampled.stickY;
+    for (const code of sampled.pressed) {
+      keys.add(code);
     }
   }
   post({
@@ -432,6 +424,22 @@ document.addEventListener('pointerdown', (event) => {
 document.getElementById('display-filter')?.addEventListener('click', () => {
   applyDisplayFilter(!smoothDisplay);
   canvas.focus();
+});
+document.getElementById('clear-save')?.addEventListener('click', () => {
+  if (!saveKey || !ready) {
+    return;
+  }
+  void deleteSave(saveKey);
+  const button = document.getElementById('clear-save');
+  if (button) {
+    button.hidden = true;
+  }
+  audio.stop();
+  ready = false;
+  running = false;
+  restart = true;
+  status.textContent = 'Clearing save…';
+  post({ type: 'clear-save' });
 });
 get('fullscreen').addEventListener('click', () => void get('game').requestFullscreen());
 for (const type of ['keydown', 'keyup'] as const) {
@@ -597,6 +605,16 @@ async function start(): Promise<void> {
       }
       return;
     }
+    if (message.type === 'save') {
+      if (saveKey) {
+        void writeSave(saveKey, message.bytes);
+        const button = document.getElementById('clear-save');
+        if (button) {
+          button.hidden = false;
+        }
+      }
+      return;
+    }
     if (message.type === 'ready') {
       const first = !ready && !started;
       ready = true;
@@ -670,12 +688,19 @@ async function start(): Promise<void> {
   const tier: N64ExecutionTier =
     new URLSearchParams(location.search).get('tier') === 'reference' ? 'reference' : 'play';
   canvas.dataset.tier = tier;
+  saveKey = `n64/${manifest.titleId}/eeprom`;
+  const persistedSave = !measure && tier === 'play' ? await loadSave(saveKey) : undefined;
+  const clearSaveButton = document.getElementById('clear-save');
+  if (clearSaveButton) {
+    clearSaveButton.hidden = !persistedSave;
+  }
   // ?rdp=N chooses the number of play tier band workers, for measurement.
   const rdpWorkers = Number(new URLSearchParams(location.search).get('rdp'));
   post({
     type: 'load',
     base: base.href,
     tier,
+    ...(persistedSave ? { save: persistedSave } : {}),
     ...(rdpWorkers >= 1 && rdpWorkers <= 8 ? { rdpWorkers: Math.floor(rdpWorkers) } : {}),
   });
   if (measure) {
