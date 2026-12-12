@@ -2,15 +2,16 @@
 
 This is ROM Studio's durable record of release scope and agreed decisions. [Project status](PROJECT-STATUS.md) records current implementation and evidence; the [specification](SPEC.md) defines technical behavior; [Blue sky](BLUESKY.md) holds ideas beyond committed scope. There is no separate MEMORY.md.
 
-## v0.1 — unreleased
+## v0.1 — release candidate
 
-**Six excellent games across three systems, plus the ROM Desk workbench.** Both are required. The owner reaffirmed the six-game scope and included the workbench on 8 November 2026. A one-game release, a collection of demos or a read-only source viewer does not meet this commitment.
+**Nine games across four systems, plus the ROM Desk workbench.** The initial six-game scope across C64, NES and N64 (reaffirmed 8 November 2026) was expanded with Donkey Kong 64, Quake 64 and Super Nintendo (Super Mario World) plus ROM Desk Rewind and Click-a-Pixel Archaeology.
 
-| System       | Required games                           |
-| ------------ | ---------------------------------------- |
-| Commodore 64 | Lemmings, Nebulus / Tower Toppler, Elite |
-| NES          | Super Mario Bros., Tetris                |
-| Nintendo 64  | Super Mario 64, European revision 0      |
+| System       | Delivered games                                                                 |
+| ------------ | ------------------------------------------------------------------------------- |
+| Commodore 64 | Lemmings, Nebulus / Tower Toppler, Elite                                        |
+| NES          | Super Mario Bros., Tetris                                                       |
+| Super NES    | Super Mario World (Europe PAL rev 1)                                            |
+| Nintendo 64  | Super Mario 64 (Europe rev 0), Donkey Kong 64 (USA rev 0), Quake 64 (USA rev 0) |
 
 ### Product and architecture
 
@@ -65,9 +66,9 @@ The workbench is part of the release, not an optional future add-on. Its core mu
 - Show basic system diagrams connecting CPU, memory, video, sound and input to the modeled devices. Label teaching diagrams distinctly from attributed original electrical schematics.
 - Connect Play, Learn and Desk through compact, accessible browser navigation and direct history URLs. Keep controls usable on desktop, laptop and narrow screens.
 
-Debug commands must act on the real system adapter and the reference tier's static game functions; a browser decoder or dynamic compiler is not introduced to make unsupported code appear to work. Desk may run below full speed. **Implemented on 10 November 2026** as described in [ROM Desk](DESK.md). Its stepping-agreement tests pass for all six games: instruction stepping reaches the same registers, cycles and memory as ordinary frames. Owner review of the workbench is still required.
+Debug commands must act on the real system adapter and the reference tier's static game functions; a browser decoder or dynamic compiler is not introduced to make unsupported code appear to work. Desk may run below full speed. **Implemented across all four systems and nine games** as described in [ROM Desk](DESK.md), including Rewind Filmstrip checkpoints, Click-a-Pixel Archaeology (mapping clicked canvas pixels to VIC-II, NES PPU, SNES S-PPU VRAM, or N64 RDP RDRAM/Z-buffer addresses), and curated symbol tables. Its stepping, rewind and pixel-inspection integration tests pass across all nine games.
 
-Advanced rewind/time travel, pixel-to-instruction archaeology, semantic breakpoints, editors, community remix galleries and multiplayer remain [Blue sky](BLUESKY.md) ideas unless separately promoted into a release.
+Memory editing, pixel-to-exact-instruction tracing, semantic breakpoints, editors, community remix galleries and multiplayer remain [Blue sky](BLUESKY.md) ideas unless separately promoted into a release.
 
 ### Verification and delivery
 

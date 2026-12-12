@@ -16,7 +16,7 @@ ROM Studio's mission is to make original games playable on the web and make thei
 
 [INSPIRATION.md](docs/INSPIRATION.md) credits Contra, RetroRecomp, arcade-decomp, TMNT, MAMEKIT and related work, explains what we want to learn from them, and sets our educational standard. **MAMEKIT explains the machine; ROM Studio explains the game.** These goals describe the intended product; the current game studies remain incomplete.
 
-**v0.1 includes all six games across C64, NES and N64, plus the ROM Desk workbench.** [RELEASES.md](docs/RELEASES.md) records that committed scope and retained decisions. [ROM Desk](docs/DESK.md) pauses any game, steps it, and shows the original instruction beside its generated TypeScript with registers, memory, breakpoints and a system diagram.
+**v0.1 ships nine games across four systems (C64, NES, SNES and N64), plus the ROM Desk workbench.** [RELEASES.md](docs/RELEASES.md) records the committed scope and retained decisions. [ROM Desk](docs/DESK.md) pauses any game, steps it, rewinds through saved checkpoints, inspects individual pixels down to framebuffer/VRAM/RDRAM addresses, and shows the original instruction beside its generated TypeScript with registers, memory, breakpoints and a system diagram.
 
 ## Run locally
 
@@ -44,20 +44,23 @@ The installed CLI is **`roms`**. From this checkout use `npm run cli -- <command
 
 ## Games and verification
 
-All six games are **accepted as working** by the owner (9 November 2026) and the library offers **Play Game** for each. Their original-instruction versus static-replay checks cover documented routes, and each game's README lists its known limits. Super Mario 64 also has CPU startup, RSP audio and textured graphics studies with Learn material. The ROM Desk workbench is still required for v0.1.
+All nine games are `release-ready` and the library offers **Play Game**, **ROM Desk**, and **Learn** for each. Their original-instruction versus static-replay checks cover documented routes, and each game's README lists its known limits. N64 titles run at high speed via the Play tier (Fast3D / F3DEX / F3DLP.Rej / F3DEX2 + aspMain / n_aspMain HLE, parallel RDP band workers, compiled CPU blocks, radial Gamepad support and IndexedDB EEPROM saves) and are checked against the exact reference tier via `roms check-play-tier`.
 
-| System | Game                                             | Current slice                                                                                             |
-| ------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| C64    | [Lemmings](src/games/c64/lemmings/README.md)     | First level, cursor controls, digger, checked 6/10 rescue                                                 |
-| C64    | [Nebulus](src/games/c64/nebulus/README.md)       | Original title/music, Space start, first-tower movement, tunnel/lift regressions                          |
-| C64    | [Elite](src/games/c64/elite/README.md)           | New commander, docked status, launch, bounded flight and views                                            |
-| NES    | [Super Mario Bros.](src/games/nes/smb/README.md) | Original startup, first-world movement, run/jump and pause                                                |
-| NES    | [Tetris](src/games/nes/tetris/README.md)         | Original menus, piece movement/rotation/drop and pause                                                    |
-| N64    | [Super Mario 64](src/games/n64/sm64/README.md)   | Verified CPU/audio startup and first textured task; native opening scene reached, browser play unfinished |
+| System | Game                                              | Current slice                                                                                             |
+| ------ | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| C64    | [Lemmings](src/games/c64/lemmings/README.md)      | First level, cursor controls, digger, checked 6/10 rescue                                                 |
+| C64    | [Nebulus](src/games/c64/nebulus/README.md)        | Original title/music, Space start, first-tower movement, tunnel/lift regressions                          |
+| C64    | [Elite](src/games/c64/elite/README.md)            | New commander, docked status, launch, bounded flight and views                                            |
+| NES    | [Super Mario Bros.](src/games/nes/smb/README.md)  | Original startup, first-world movement, run/jump and pause                                                |
+| NES    | [Tetris](src/games/nes/tetris/README.md)          | Original menus, piece movement/rotation/drop and pause; checked structured routines in Learn              |
+| SNES   | [Super Mario World](src/games/snes/smw/README.md) | PAL Rev 1 LoROM boot, 65C816 static pages, S-PPU Modes 0–7, N-SPC stereo audio, IndexedDB SRAM saves      |
+| N64    | [Super Mario 64](src/games/n64/sm64/README.md)    | Play-tier Fast3D + aspMain HLE, parallel RDP workers, radial Gamepad, EEPROM saves, CPU/RSP Learn studies |
+| N64    | [Donkey Kong 64](src/games/n64/dk64/README.md)    | CIC-6105 IPL3 boot, 8 MiB RDRAM, F3DEX2 + n_aspMain Play-tier HLE, title-to-Adventure menu static replay  |
+| N64    | [Quake 64](src/games/n64/quake64/README.md)       | CIC-6102 IPL3 boot, F3DEX.NoN + F3DLP.Rej 1.21 Play-tier HLE, Main menu into E1M1 3D static replay        |
 
-Choose **Play Game** to play, or **Learn** for explanations and source. Games that are not yet accepted appear as **Try study**. The assembly → TypeScript explorer links observed instruction bytes to generated source-address functions. These observations are separate from checked, named interpretations such as the digger and Tetris input filter.
+Choose **Play Game** to play, **Desk** to step/rewind/inspect pixels and memory, or **Learn** for explanations and source. Games that are not yet accepted appear as **Try study**. The assembly → TypeScript explorer links observed instruction bytes to generated source-address functions. These observations are separate from checked, named interpretations such as the digger and Tetris input filter.
 
-C64 audio follows original SID register writes with approximate synthesis. NES audio now follows original 2A07 register writes, with channel/bus fixtures, per-frame original/static PCM checks and live browser playback verified for SMB and Tetris. Analogue output remains approximate. N64 has bounded CPU/RSP/audio/graphics studies and a captured title-to-opening static replay; its worker player remains unfinished, with visible rendering artifacts and unverified browser performance. Full-speed SM64 is planned through a separate play tier, verified against the exact reference tier. These milestones do not establish complete gameplay. [Current status](docs/PROJECT-STATUS.md) separates recorded evidence, work in progress and the six-game release gate.
+C64 audio follows original SID register writes with approximate synthesis. NES audio follows original 2A07 register writes with per-frame original/static PCM checks and live browser playback. SNES audio executes the original N-SPC driver on the SPC700 (via a clean-room IPL handshake) driving S-DSP 8-voice BRR/Gaussian/ADSR/echo stereo synthesis. N64 games execute static VR4300 and RSP functions on the reference tier for verification, Learn and ROM Desk, and use verified high-level microcode implementations on the Play tier for full-speed browser play. Analogue output remains approximate and bounded routes do not establish complete game-wide hardware parity. [Current status](docs/PROJECT-STATUS.md) separates recorded evidence, work in progress and the v0.1 release gate.
 
 ## Find your way around
 
@@ -66,7 +69,7 @@ C64 audio follows original SID register writes with approximate synthesis. NES a
 | [`src/games/`](src/games/)           | Each game's recipe, recovery, explanatory code, browser adapter and documentation |
 | [`src/transpiler/`](src/transpiler/) | Build-time decoding, recovery and assembly translation                            |
 | [`src/runtime/`](src/runtime/)       | CPU semantics and shared execution clock                                          |
-| [`src/systems/`](src/systems/)       | C64, NES and N64 hardware, memory maps and input wiring                           |
+| [`src/systems/`](src/systems/)       | C64, NES, SNES and N64 hardware, memory maps and input wiring                     |
 | [`src/web/`](src/web/)               | Library navigation, browser controls, presentation and audio output               |
 | [`docs/`](docs/README.md)            | Shared architecture, CLI, build, hardware references and status                   |
 | `dist/tools/`                        | Compiled development tools                                                        |
