@@ -113,7 +113,9 @@ const packagedCaptureFiles = [
 export const n64WebModules: readonly string[] = [
   'contracts',
   'web/audio',
+  'web/gamepad',
   'web/keyboard',
+  'web/saves',
   ...[
     'vr4300',
     'vr4300-control',

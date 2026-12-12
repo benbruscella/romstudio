@@ -95,6 +95,7 @@ export class N64Controls {
       ['KeyX', 0x4000],
       ['ShiftLeft', 0x2000],
       ['Enter', 0x1000],
+      ['KeyQ', 0x20],
       ['ShiftRight', 0x10],
       ['KeyI', 8],
       ['KeyK', 4],

@@ -30,11 +30,12 @@ export type N64ExecutionTier = 'play' | 'reference';
 
 export type N64WorkerRequest =
   /** `rdpWorkers`: play tier band workers (default chosen from the host). */
-  | { type: 'load'; base: string; tier: N64ExecutionTier; rdpWorkers?: number }
+  | { type: 'load'; base: string; tier: N64ExecutionTier; rdpWorkers?: number; save?: Uint8Array }
   | { type: 'input'; input: N64Input; mark?: number }
   | { type: 'play' }
   | { type: 'pause' }
   | { type: 'reset' }
+  | { type: 'clear-save' }
   | { type: 'audio'; sampleRate: number }
   /** Measurement (issue #11): report frame timing, optionally replaying a route. */
   | { type: 'measure'; route?: N64RouteEvent[] }
@@ -51,7 +52,15 @@ export type N64DeskRequest =
   | { op: 'restart' };
 export type N64WorkerReply =
   /** `ramBytes`: installed RDRAM, from the cartridge's declared hardware. */
-  | { type: 'ready'; pixels: Uint8Array; ramBytes: number; width: number; height: number }
+  | {
+      type: 'ready';
+      pixels: Uint8Array;
+      ramBytes: number;
+      eepromBytes: number;
+      width: number;
+      height: number;
+    }
+  | { type: 'save'; bytes: Uint8Array }
   | {
       type: 'update';
       pixels?: Uint8Array;

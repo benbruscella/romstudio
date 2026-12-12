@@ -1145,3 +1145,35 @@ test('PIF Joybus parsing stops on bit-7 control bytes like osMotorInit trailing 
   assert.equal(m.pif[63], 0);
   assert.notEqual(m.pif[38], 0xff); // inverted data CRC was written
 });
+
+test('N64Serial fires onEepromWrite when a Joybus EEPROM write completes', () => {
+  const system = new N64System(new Uint8Array(0), 0x80000000, {
+    ...syntheticN64Hardware,
+    eepromBytes: 512,
+  });
+  const m = system.memory;
+  let written: Uint8Array | undefined;
+  m.serial.onEepromWrite = (bytes) => {
+    written = bytes.slice();
+  };
+  const block = new Uint8Array(64);
+  // Skip channels 0..3, then write block 2 on channel 4 (command 5, send 10, receive 1).
+  block[0] = 0;
+  block[1] = 0;
+  block[2] = 0;
+  block[3] = 0;
+  block[4] = 10;
+  block[5] = 1;
+  block[6] = 5;
+  block[7] = 2; // block 2 -> offset 16..23
+  block.set([1, 2, 3, 4, 5, 6, 7, 8], 8);
+  block[16] = 0xff;
+  block[17] = 0xfe;
+  block[63] = 1;
+  m.ram.bytes.set(block, 0x500);
+  m.write32(0x04800000, 0x500);
+  m.write32(0x04800010, 0x1fc007c0);
+  m.serial.advance(600);
+  assert.ok(written);
+  assert.deepEqual([...written.subarray(16, 24)], [1, 2, 3, 4, 5, 6, 7, 8]);
+});

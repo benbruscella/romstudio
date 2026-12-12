@@ -25,6 +25,7 @@ import { deploySetup } from './cli/deploy-setup.js';
 import { identifyPaths, describeIdentification } from './cli/identify.js';
 import { bootSm64Graphics } from './games/n64/sm64/recovery/graphics.js';
 import { measurePlay, describeMeasurement } from './cli/measure.js';
+import { checkN64PlayTier } from './cli/check-play-tier.js';
 import {
   loadSm64Package,
   driveSm64Route,
@@ -45,6 +46,8 @@ Build and play:
   roms build [--deploy]                Build game packages and dist/site (works at any address)
   roms build-game <system/game>        Package one game with the current code
   roms verify-game <system/game>       Rerun recovery and original/static verification
+  roms check-play-tier <system/game> [--frames 5]
+      Compare Play tier against Reference tier on a built N64 package (pixels, audio, zero RSP fallbacks).
   roms preview [--port 4170]            Serve the existing static site
   roms measure <system/game> [--seconds 20] [--warmup 5] [--query present=immediate]
       Play the built site in Chrome and record frame pacing and audio underruns.
@@ -123,6 +126,7 @@ function argumentsFor(args: string[]): { files: string[]; flags: Record<string, 
           '--plan',
           '--latency',
           '--check',
+          '--frames',
         ].includes(arg)
       ) {
         throw new Diagnostic('CLI_OPTION', `Unknown option ${arg}.`);
@@ -194,6 +198,25 @@ async function main(): Promise<void> {
       'CLI_INPUT',
       'Use roms media bundle [--out <file>] or roms media import <bundle.json.gz>.',
     );
+  }
+  if (command === 'check-play-tier') {
+    if (files.length > 1 || (files.length && flags.title)) {
+      throw new Diagnostic('CLI_INPUT', 'Use check-play-tier <system/game> [--frames N].');
+    }
+    const target = resolveTitleId(files[0] ?? flags.title ?? '', flags.system);
+    if (!target.startsWith('n64/')) {
+      throw new Diagnostic('CLI_INPUT', 'check-play-tier currently supports N64 games.');
+    }
+    const frames = flags.frames ? Number(flags.frames) : 5;
+    if (!Number.isInteger(frames) || frames < 1 || frames > 600) {
+      throw new Diagnostic('CLI_OPTION', '--frames must be an integer between 1 and 600.');
+    }
+    const report = await checkN64PlayTier(target, { frames });
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.passed) {
+      process.exitCode = 1;
+    }
+    return;
   }
   if (command === 'build-game' || command === 'verify-game') {
     if (files.length > 1 || (files.length && flags.title)) {

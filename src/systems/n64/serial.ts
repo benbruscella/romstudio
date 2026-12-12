@@ -13,6 +13,7 @@ export class N64Serial {
   transfers = 0;
   controllerReads = 0;
   onControllerRead: (() => void) | undefined;
+  onEepromWrite: ((eeprom: Uint8Array) => void) | undefined;
   private controllerResponse: number | undefined;
 
   constructor(
@@ -185,6 +186,7 @@ export class N64Serial {
         }
         this.eeprom.set(this.pif.subarray(request + 2, request + 10), block);
         this.pif[response] = 0;
+        this.onEepromWrite?.(this.eeprom);
       } else if (channel === 0 && command === 2 && send === 3 && receive === 33) {
         // Controller-pak read with no accessory inserted: the controller
         // returns zeros and an inverted data CRC, which libultra reads as
