@@ -85,7 +85,8 @@ export async function buildSite(
       identities: recipe.media.map((medium) => ({
         name: medium.name,
         sha256: medium.sha256,
-        ...(recipe.system === 'n64' && recipe.cartridge?.canonicalSha256
+        ...((recipe.system === 'n64' || recipe.system === 'snes') &&
+        recipe.cartridge?.canonicalSha256
           ? { canonicalSha256: recipe.cartridge.canonicalSha256 }
           : {}),
       })),
@@ -268,6 +269,11 @@ export async function buildSite(
         id: 'n64',
         name: 'Nintendo 64',
         description: '64-bit MIPS VR4300, RSP microcode, and 3D worlds.',
+      },
+      {
+        id: 'snes',
+        name: 'Super Nintendo Entertainment System',
+        description: '16-bit WDC 65C816 cartridges, S-PPU modes 0–7, and SPC700/S-DSP audio.',
       },
       {
         id: 'nes',

@@ -46,8 +46,8 @@ export async function createDesk(
   options: { symbolsUrl: string },
 ): Promise<{ refresh(): Promise<void>; close(): Promise<void> }> {
   const wide = target.system === 'n64',
-    width = wide ? 8 : 4,
-    limit = wide ? 2 ** 32 : 65536;
+    width = wide ? 8 : target.system === 'snes' ? 6 : 4,
+    limit = wide ? 2 ** 32 : target.system === 'snes' ? 2 ** 24 : 65536;
   // Pause first: the game must not run on while the panel loads.
   const opened = target.open();
   const symbols = await loadSymbols(options.symbolsUrl).catch(() => []);
@@ -86,7 +86,11 @@ export async function createDesk(
   breakSection.append(element('h3', 'Breakpoints'));
   const breakForm = element('form', undefined, 'desk-inline');
   const breakInput = element('input');
-  breakInput.placeholder = wide ? '80246000 or routine name' : '$8000 or routine name';
+  breakInput.placeholder = wide
+    ? '80246000 or routine name'
+    : target.system === 'snes'
+      ? '$008000 or routine name'
+      : '$8000 or routine name';
   breakInput.setAttribute('aria-label', 'Breakpoint address or routine name');
   breakInput.setAttribute('list', 'desk-symbols');
   const symbolList = element('datalist');
@@ -364,7 +368,7 @@ export async function createDesk(
       const file =
         match?.sourceFile ??
         variants[0]?.sourceFile ??
-        (state.id === 'cpu' ? sourcePageFor(state.pc, wide) : 'program.ts');
+        (state.id === 'cpu' ? sourcePageFor(state.pc, width) : 'program.ts');
       try {
         generated.textContent = await observations.generated(state.pc, state.opcode, file);
       } catch {

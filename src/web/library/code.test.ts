@@ -13,6 +13,9 @@ test('the learning explorer selects a generated source-address function without 
     'function at_156a_60(s: Machine) { s.rts(); }',
   );
   assert.match(instructionTypeScript(source, 0x9999, 0xea), /No generated/);
+  const snesPage =
+    'export function step(s) {\n  switch (s.pc & 0xfff) {\n    case 0: /* $008000 SEI */ s.begin(32768, 120); s.p |= 4; return;\n  }\n}\n';
+  assert.match(instructionTypeScript(snesPage, 0x008000, 0x78), /\$008000 SEI/);
 });
 
 test('code observations preserve inline and paged instruction provenance', async () => {

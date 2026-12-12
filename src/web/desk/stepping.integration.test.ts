@@ -8,6 +8,8 @@ import type { BrowserTitle } from '../shell-types.js';
 import type { Machine } from '../../runtime/mos6502.js';
 import type { Mos6502DeskHost } from './mos6502.js';
 import { N64Player } from '../../systems/n64/player.js';
+import { SnesPlayer, type SnesPackageLaunch } from '../../systems/snes/player.js';
+import type { Wdc65816Program } from '../../runtime/wdc65816.js';
 import { clearN64Trace, type N64Launch } from '../../systems/n64/checkpoint.js';
 import type { Vr4300Program } from '../../runtime/vr4300.js';
 import type { RspProgram } from '../../runtime/rsp.js';
@@ -136,5 +138,40 @@ for (const key of ['n64/sm64', 'n64/dk64', 'n64/quake64']) {
     const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
     assert.equal(digest(b.memory.ram.bytes), digest(a.memory.ram.bytes), 'RDRAM');
     assert.equal(digest(b.memory.signal.memory), digest(a.memory.signal.memory), 'RSP memories');
+  });
+}
+
+for (const key of ['snes/smw']) {
+  test(`${key}: Desk 65C816 stepping matches ordinary frames`, async (context) => {
+    const directory = await packaged(key);
+    if (!directory) {
+      context.skip('no built package');
+      return;
+    }
+    const launch = JSON.parse(
+      await readFile(join(directory, 'checkpoint.json'), 'utf8'),
+    ) as SnesPackageLaunch;
+    const cpu = (await import(
+      pathToFileURL(join(directory, 'game-code/program.js')).href
+    )) as Wdc65816Program;
+    const idle = () => ({ buttons: 0 });
+    const ordinary = new SnesPlayer(launch, cpu.step, idle);
+    const stepped = new SnesPlayer(launch, cpu.step, idle);
+    const frames = 20;
+    for (let f = 0; f < frames; f++) {
+      ordinary.advanceFrame();
+    }
+    let steps = 0;
+    while (stepped.frames < frames && !stepped.gap) {
+      stepped.stepOne();
+      steps++;
+    }
+    assert.ok(steps > frames * 100, `stepped ${steps} instructions`);
+    assert.equal(ordinary.gap, undefined);
+    assert.equal(stepped.gap, undefined);
+    assert.deepEqual(stepped.system.cpu.snapshot(), ordinary.system.cpu.snapshot());
+    const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+    assert.equal(digest(stepped.system.bus.wram), digest(ordinary.system.bus.wram), 'WRAM');
+    assert.equal(digest(stepped.system.bus.ppu.rgba), digest(ordinary.system.bus.ppu.rgba), 'RGBA');
   });
 }

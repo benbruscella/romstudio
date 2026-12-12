@@ -1,0 +1,44 @@
+[
+  {
+    "start": 32768,
+    "end": 32875,
+    "name": "ResetEntry",
+    "detail": "Switches 65C816 to native mode, clears WRAM/PPU registers, uploads N-SPC audio driver over $2140-$2143, and enters main loop.",
+    "evidence": "Observed at RESET vector $00:8000."
+  },
+  {
+    "start": 32875,
+    "end": 32944,
+    "name": "MainLoop",
+    "detail": "Per-frame game loop: waits for VBlank flag ($7E:0010), dispatches current game mode ($7E:0100) via jump table.",
+    "evidence": "Observed main loop waiting on VBlank."
+  },
+  {
+    "start": 32898,
+    "end": 32992,
+    "name": "UploadSpc700Driver",
+    "detail": "Transfers N-SPC sound driver and instrument BRR samples to SPC700 ARAM via the $2140-$2143 IPL handshake.",
+    "evidence": "Observed during cold boot APU initialization."
+  },
+  {
+    "start": 33130,
+    "end": 33360,
+    "name": "NmiHandler",
+    "detail": "VBlank NMI handler ($00:816A): triggers OAM/VRAM/CGRAM DMA, updates scroll/brightness, reads auto-joypad $4218.",
+    "evidence": "Observed at native NMI vector $00:816A."
+  },
+  {
+    "start": 33652,
+    "end": 33750,
+    "name": "IrqHandler",
+    "detail": "H/V IRQ handler ($00:8374): splits the Layer 3 status bar from the scrolling playfield and drives special screen effects.",
+    "evidence": "Observed at native IRQ vector $00:8374."
+  },
+  {
+    "start": 37666,
+    "end": 37760,
+    "name": "DispatchGameMode",
+    "detail": "Indirect jump table indexing $7E:0100 (title screen, file select, overworld, level load, active level, fade).",
+    "evidence": "Observed during title, menu, and intro stage transitions."
+  }
+]

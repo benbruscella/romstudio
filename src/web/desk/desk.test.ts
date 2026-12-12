@@ -21,6 +21,7 @@ test('Desk names the narrowest documented routine and parses addresses', () => {
   assert.equal(parseDeskAddress('10000', [], 65536), undefined);
   assert.equal(parseDeskAddress('nope', symbols, 65536), undefined);
   assert.equal(sourcePageFor(0x80246abc, true), 'pages/80246000.ts');
+  assert.equal(sourcePageFor(0x00816a, 6), 'pages/008000.ts');
   assert.equal(sourcePageFor(0xc123, false), 'pages/c000.ts');
 });
 
@@ -62,6 +63,8 @@ test('generated source lookup reads pages/*.js when runtime pages omit duplicate
     'd/observed-source.json': JSON.stringify({ mappings: [] }),
     'd/pages/8000.js': 'function at_8000_78(s) {\n  // $8000 SEI\n}\n',
     'd/pages/9000.ts': 'function at_9000_ea(s: unknown) {\n  // $9000 NOP\n}\n',
+    'd/pages/008000.js':
+      'export function step(s) {\n  switch (s.pc & 0xfff) {\n    case 0: /* $008000 SEI */ s.begin(32768, 120); s.p |= 4; return;\n  }\n}\n',
   };
   const request = (async (url: string) =>
     url in files
@@ -70,6 +73,7 @@ test('generated source lookup reads pages/*.js when runtime pages omit duplicate
   const index = await ObservationIndex.load('d/', request);
   assert.match(await index.generated(0x8000, 0x78, 'pages/8000.ts'), /function at_8000_78/);
   assert.match(await index.generated(0x9000, 0xea, 'pages/9000.ts'), /function at_9000_ea/);
+  assert.match(await index.generated(0x008000, 0x78, 'pages/008000.ts'), /\$008000 SEI/);
 });
 
 test('media identification: exact hash, other release by header or name, unknown', () => {

@@ -7,6 +7,7 @@
 | Elite                             | `roms/c64/elite/`    | `ELITE-E.D64`                                  | [recipe](../src/games/c64/elite/recipe.json)    |
 | Super Mario Bros.                 | `roms/nes/smb/`      | `pal-sm-0 prg`, `hvc-sm-0 chr`                 | [recipe](../src/games/nes/smb/recipe.json)      |
 | Tetris                            | `roms/nes/testris/`  | `pal-ei-0 prg`, `nes-ei-0 chr`                 | [recipe](../src/games/nes/tetris/recipe.json)   |
+| Super Mario World, Europe rev 1   | `roms/snes/smw/`     | `spal-mw-1.u1`                                 | [recipe](../src/games/snes/smw/recipe.json)     |
 | Super Mario 64, Europe revision 0 | `roms/n64/sm64/`     | `nus-nsmp-0.u1`                                | [recipe](../src/games/n64/sm64/recipe.json)     |
 | Donkey Kong 64, USA revision 0    | `roms/n64/dk64/`     | `nus-ndoe-0.u1`                                | [recipe](../src/games/n64/dk64/recipe.json)     |
 | Quake 64, USA revision 0          | `roms/n64/quake64/`  | `nus-nqke-0.u1`                                | [recipe](../src/games/n64/quake64/recipe.json)  |
@@ -18,6 +19,10 @@ A **ROM** is read-only memory. A ROM image is a binary dump of that memory, ofte
 Start with `npm run cli -- identify roms`. This hashes and inspects the inputs without executing them. Source media remain under ignored `roms/`; game recipes and implementations live under `src/games/`. Generated data live under `dist/`.
 
 The static build includes required media at `assets/roms/<sha256>.<role>.bin` and records their identity in its manifest. Identical media have stable identities. `dist/site/` is the deployment unit; `dist/work/` contains local traces and scratch evidence and is not deployed. Building does not publish a site.
+
+## Super Nintendo target
+
+[Super Mario World — Europe](../src/games/snes/smw/README.md) uses `roms/snes/smw/spal-mw-1.u1`, the 512 KiB PAL Rev 1 LoROM cartridge (`SNSP-MW-0`, 2 KiB battery SRAM). Both CLI and browser `/desk` identification support raw `.sfc`/`.u1` and 512-byte copier-headered `.smc` dumps via canonical headerless SHA-256.
 
 ## Nintendo 64 target
 

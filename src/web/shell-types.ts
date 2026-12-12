@@ -1,6 +1,7 @@
 import type { Machine } from '../runtime/mos6502.js';
 import type { BrowserControls } from '../runtime/controls.js';
 import type { Mos6502DeskHost } from './desk/mos6502.js';
+import type { DeskTarget } from './desk/types.js';
 export interface ShellResult {
   won: boolean;
   title: string;
@@ -14,6 +15,9 @@ export interface ShellPlayer {
   readonly startPrompt?: string | undefined;
   /** The underlying player, for ROM Desk. */
   readonly desk?: Mos6502DeskHost;
+  /** Optional battery-RAM persistence hooks (SNES SRAM, etc.). */
+  loadSave?(bytes: Uint8Array): void;
+  setSaveHandler?(handler: (bytes: Uint8Array) => void): void;
   advanceFrame(): void;
   enableAudio(sampleRate: number): void;
   takeAudio(): Float32Array;
@@ -41,7 +45,16 @@ export interface BrowserTitle {
   display: { width: number; height: number; frameSeconds: number };
   minimumInputPolls?: number;
   audioSupported: boolean;
+  audioChannels?: 1 | 2;
   audioDescription: string;
+  saveKey?: string;
+  createDesk?: (options: {
+    player: () => ShellPlayer | undefined;
+    pause: () => void;
+    resume: () => void;
+    restart: () => void;
+    picture: () => void;
+  }) => DeskTarget;
   stats: readonly { id: string; label: string }[];
   actions: readonly TitleAction[];
   help: readonly string[];

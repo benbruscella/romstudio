@@ -1,6 +1,7 @@
 import { browserTitle } from './titles.js';
 import { browserKey } from './keyboard.js';
 import { BrowserAudio } from './audio.js';
+import { deleteSave, loadSave, writeSave } from './saves.js';
 import type { BrowserControls } from '../runtime/controls.js';
 import type { BrowserTitle, ShellPlayer, TitleAction } from './shell-types.js';
 import type { Machine } from '../runtime/mos6502.js';
@@ -31,7 +32,9 @@ const fireFrames = new Set<number>();
 const audio = new BrowserAudio();
 let soundWanted = true,
   smoothDisplay = false,
-  displayStorageKey = 'romstudio-display-filter';
+  displayStorageKey = 'romstudio-display-filter',
+  persistedSave: Uint8Array | undefined,
+  saveTimer: ReturnType<typeof setTimeout> | undefined;
 function applyDisplayFilter(smooth: boolean, persist = true): void {
   smoothDisplay = smooth;
   canvas.classList.toggle('smooth', smooth);
@@ -131,15 +134,27 @@ const heldInput = (frame: number): BrowserControls => {
     if (pad.buttons[0]?.pressed) {
       pressed.add('Space');
     }
+    if (pad.buttons[1]?.pressed) {
+      const shortcut = title.actions.find((action) => action.id === title.gamepadShortcut);
+      pressed.add(shortcut ? shortcut.code : 'KeyX');
+    }
+    if (pad.buttons[2]?.pressed) {
+      pressed.add('KeyA');
+    }
+    if (pad.buttons[3]?.pressed) {
+      pressed.add('KeyS');
+    }
+    if (pad.buttons[4]?.pressed) {
+      pressed.add('KeyQ');
+    }
+    if (pad.buttons[5]?.pressed) {
+      pressed.add('KeyW');
+    }
     if (pad.buttons[9]?.pressed) {
       pressed.add('Enter');
     }
     if (pad.buttons[8]?.pressed) {
       pressed.add('ShiftRight');
-    }
-    const shortcut = title.actions.find((action) => action.id === title.gamepadShortcut);
-    if (pad.buttons[1]?.pressed && shortcut) {
-      pressed.add(shortcut.code);
     }
   }
   for (const scheduled of pulses.keys()) {
@@ -162,6 +177,28 @@ function reset(exampleMode: boolean, automatic = false): void {
   lastPulse.clear();
   demo = exampleMode;
   player = title.create(checkpoint, translatedStep, heldInput, demo ? reference : undefined);
+  if (!demo && title.saveKey) {
+    if (persistedSave) {
+      player.loadSave?.(persistedSave);
+    }
+    const key = title.saveKey;
+    player.setSaveHandler?.((bytes) => {
+      persistedSave = bytes.slice();
+      if (saveTimer !== undefined) {
+        clearTimeout(saveTimer);
+      }
+      saveTimer = setTimeout(() => {
+        saveTimer = undefined;
+        if (persistedSave) {
+          void writeSave(key, persistedSave);
+          const clearBtn = document.getElementById('clear-save');
+          if (clearBtn) {
+            clearBtn.hidden = false;
+          }
+        }
+      }, 400);
+    });
+  }
   started = true;
   running = true;
   lastTime = 0;
@@ -248,10 +285,8 @@ const desk = deskView({
   button: get<HTMLButtonElement>('desk-toggle'),
   section: get('desk'),
   symbolsUrl: './desk/symbols.json',
-  target: () =>
-    mos6502Desk({
-      system: (document.body.dataset.system as 'c64' | 'nes') ?? 'c64',
-      host: () => player?.desk,
+  target: () => {
+    const callbacks = {
       pause: () => {
         deskActive = true;
         running = false;
@@ -280,7 +315,16 @@ const desk = deskView({
         drawScreen();
         updateStats();
       },
-    }),
+    };
+    if (title?.createDesk) {
+      return title.createDesk({ player: () => player, ...callbacks });
+    }
+    return mos6502Desk({
+      system: (document.body.dataset.system as 'c64' | 'nes') ?? 'c64',
+      host: () => player?.desk,
+      ...callbacks,
+    });
+  },
 });
 function animate(time: number): void {
   if (player && running && !document.hidden) {
@@ -294,7 +338,7 @@ function animate(time: number): void {
       accumulated -= title.display.frameSeconds;
       const samples = player.takeAudio();
       if (soundWanted && speed === 1 && running) {
-        audio.queue(samples);
+        audio.queue(samples, title.audioChannels ?? 1);
       }
       if (player.result || player.gap || (demo && player.controlFrames >= exampleEnd)) {
         updateStats();
@@ -560,8 +604,26 @@ async function start(): Promise<void> {
         ? 'COMMODORE 64'
         : manifest.system === 'nes'
           ? 'NINTENDO ENTERTAINMENT SYSTEM'
-          : manifest.system.toUpperCase();
+          : manifest.system === 'snes'
+            ? 'SUPER NINTENDO'
+            : manifest.system.toUpperCase();
     document.body.dataset.system = manifest.system;
+    if (title.saveKey) {
+      persistedSave = await loadSave(title.saveKey);
+      const clearBtn = document.getElementById('clear-save');
+      if (clearBtn) {
+        clearBtn.hidden = !persistedSave;
+        clearBtn.addEventListener('click', () => {
+          if (!title.saveKey) {
+            return;
+          }
+          void deleteSave(title.saveKey);
+          persistedSave = undefined;
+          clearBtn.hidden = true;
+          reset(false);
+        });
+      }
+    }
     displayStorageKey = `romstudio-display-${manifest.system}`;
     try {
       const saved = localStorage.getItem(displayStorageKey);

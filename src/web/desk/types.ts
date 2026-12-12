@@ -49,7 +49,7 @@ export interface DeskRun {
 /** One system adapter. C64/NES answer synchronously from the page; the N64
  * forwards each call to its machine worker. */
 export interface DeskTarget {
-  readonly system: 'c64' | 'nes' | 'n64';
+  readonly system: 'c64' | 'nes' | 'snes' | 'n64';
   readonly steps: readonly { kind: DeskStepKind; label: string; title: string }[];
   readonly memory: readonly DeskMemorySpace[];
   /** Pause at the next safe boundary and return the paused state. */

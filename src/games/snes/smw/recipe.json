@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "smw",
+  "title": "Super Mario World",
+  "system": "snes",
+  "mediaDirectory": "roms/snes/smw",
+  "media": [
+    {
+      "name": "spal-mw-1.u1",
+      "sha256": "5cc54b1e5c8d3c7701a5e20514145c3b36f15f26fe0a4fe6d2e43677e4b4eda9"
+    }
+  ],
+  "cartridge": {
+    "canonicalSha256": "5cc54b1e5c8d3c7701a5e20514145c3b36f15f26fe0a4fe6d2e43677e4b4eda9",
+    "title": "SUPER MARIOWORLD",
+    "mapping": "lorom",
+    "region": "PAL",
+    "sramBytes": 2048
+  }
+}
