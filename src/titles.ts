@@ -17,6 +17,7 @@ import { buildDk64Web, packageDk64Web } from './games/n64/dk64/recovery/build.js
 import { hasDk64Capture } from './games/n64/dk64/recovery/playback.js';
 import { buildQuake64Web, packageQuake64Web } from './games/n64/quake64/recovery/build.js';
 import { hasQuake64Capture } from './games/n64/quake64/recovery/playback.js';
+import { buildSmwWeb } from './games/snes/smw/recovery/build.js';
 
 /** Node-side composition root. Per-title launch/recovery belongs in its recipe
  * and adapter; the CLI uses the same build/serve flow for either title. */
@@ -52,6 +53,16 @@ export const titles = {
     defaultPort: 4177,
     mediaDirectory: join(repositoryRoot, 'roms/nes/testris'),
     controls: 'Arrows: D-pad · Enter: Start · Z/Space: A · X: B',
+  },
+  'snes/smw': {
+    system: 'snes',
+    id: 'smw',
+    name: 'Super Mario World — Europe',
+    web: buildSmwWeb,
+    webDirectory: gameBuildDirectory('snes/smw'),
+    defaultPort: 4182,
+    mediaDirectory: join(repositoryRoot, 'roms/snes/smw'),
+    controls: 'Arrows: D-pad · Space/Z: Jump (B) · X: Spin (A) · A/Shift: Run (Y) · Enter: Start',
   },
   'n64/sm64': {
     system: 'n64',
@@ -136,6 +147,7 @@ export const requiredReleaseGames = [
   'c64/elite',
   'nes/smb',
   'nes/tetris',
+  'snes/smw',
   'n64/sm64',
   'n64/dk64',
   'n64/quake64',

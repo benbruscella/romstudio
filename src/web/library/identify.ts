@@ -71,6 +71,37 @@ function d64Name(bytes: Uint8Array): string | undefined {
   return name.trim();
 }
 
+/** SNES internal header title (LoROM $7FC0 / HiROM $FFC0, stripping 512-byte copier header). */
+function snesName(bytes: Uint8Array): string | undefined {
+  if (bytes.length < 0x8000) {
+    return undefined;
+  }
+  const body = bytes.length % 1024 === 512 ? bytes.subarray(512) : bytes;
+  if (body.length % 0x8000 !== 0) {
+    return undefined;
+  }
+  for (const off of [0x7fc0, 0xffc0]) {
+    if (off + 0x40 > body.length) {
+      continue;
+    }
+    const comp = body[off + 0x1c]! | (body[off + 0x1d]! << 8);
+    const sum = body[off + 0x1e]! | (body[off + 0x1f]! << 8);
+    if (((comp ^ sum) & 0xffff) !== 0xffff) {
+      continue;
+    }
+    let name = '';
+    for (let i = 0; i < 21; i++) {
+      const b = body[off + i]!;
+      name += b >= 32 && b < 127 ? String.fromCharCode(b) : ' ';
+    }
+    const trimmed = name.trim();
+    if (trimmed.length >= 3) {
+      return trimmed;
+    }
+  }
+  return undefined;
+}
+
 export function mediaFormat(bytes: Uint8Array): { format: string; hint?: string } {
   const n64 = n64Name(bytes);
   if (n64 !== undefined) {
@@ -82,6 +113,10 @@ export function mediaFormat(bytes: Uint8Array): { format: string; hint?: string 
   const d64 = d64Name(bytes);
   if (d64 !== undefined) {
     return { format: 'C64 D64 disk', hint: d64 };
+  }
+  const snes = snesName(bytes);
+  if (snes !== undefined) {
+    return { format: 'SNES cartridge', hint: snes };
   }
   return { format: 'unrecognised binary' };
 }

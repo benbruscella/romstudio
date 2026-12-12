@@ -38,6 +38,7 @@ const browserModules = [
   'runtime/controls.js',
   'runtime/frame.js',
   'web/keyboard.js',
+  'web/saves.js',
   'web/shell-types.js',
   'web/titles.js',
   'web/audio.js',

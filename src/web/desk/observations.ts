@@ -94,7 +94,7 @@ export class ObservationIndex {
   /** The generated TypeScript function the dispatcher runs for this exact
    * address and opcode, read from the package's source page. */
   async generated(address: number, opcode: number, sourceFile = 'program.ts'): Promise<string> {
-    if (!/^(?:program\.ts|pages\/[0-9a-f]{4}(?:[0-9a-f]{4})?\.ts)$/.test(sourceFile)) {
+    if (!/^(?:program\.ts|pages\/(?:[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})\.ts)$/.test(sourceFile)) {
       throw new Error('Invalid source page.');
     }
     if (!this.sources.has(sourceFile)) {
@@ -119,11 +119,10 @@ export class ObservationIndex {
 }
 
 /** Source page holding `address` when observations do not name one: the
- * dispatcher's page naming (4 hex digits for 6502 pages, 8 for VR4300). */
-export function sourcePageFor(address: number, wide: boolean): string {
-  return wide
-    ? `pages/${(((address >>> 12) << 12) >>> 0).toString(16).padStart(8, '0')}.ts`
-    : `pages/${((address >>> 12) << 12).toString(16).padStart(4, '0')}.ts`;
+ * dispatcher's page naming (4 hex digits for 6502, 6 for 65C816, 8 for VR4300). */
+export function sourcePageFor(address: number, wide: boolean | number): string {
+  const digits = typeof wide === 'number' ? wide : wide ? 8 : 4;
+  return `pages/${(((address >>> 12) << 12) >>> 0).toString(16).padStart(digits, '0')}.ts`;
 }
 
 export async function loadSymbols(

@@ -6,6 +6,7 @@ import { gameSources } from '../game-library.js';
 import { D64Image, d64Reader } from '../media/d64.js';
 import { basicSys } from '../media/basic.js';
 import { n64ByteOrder, readN64Rom } from '../media/n64.js';
+import { tryReadSnesRom } from '../media/snes.js';
 
 interface RecipeMatch {
   game: string;
@@ -19,7 +20,14 @@ export interface Identification {
   path: string;
   bytes: number;
   sha256: string;
-  format: 'd64' | 'ines' | 'n64-cartridge' | 'commodore-prg' | 'raw-nes-chip' | 'binary';
+  format:
+    | 'd64'
+    | 'ines'
+    | 'snes-cartridge'
+    | 'n64-cartridge'
+    | 'commodore-prg'
+    | 'raw-nes-chip'
+    | 'binary';
   systems: string[];
   evidence: string[];
   matches: RecipeMatch[];
@@ -70,6 +78,25 @@ export function identifyBytes(
     result.evidence.push(
       'N64 cartridge signature and header, normalized for big-endian reads. Header CRC fields are reported, not independently verified.',
     );
+  } else if (tryReadSnesRom(bytes)) {
+    const cartridge = tryReadSnesRom(bytes)!;
+    result.format = 'snes-cartridge';
+    result.systems = ['snes'];
+    result.details = {
+      ...cartridge.header,
+      canonicalSha256: cartridge.canonicalSha256,
+    };
+    if (!matches.length) {
+      for (const item of known) {
+        if (item.canonicalSha256 === cartridge.canonicalSha256) {
+          matches.push(item);
+        }
+      }
+      if (matches.length) {
+        result.evidence.push('Exact canonical headerless SHA-256 match to the listed SNES recipe.');
+      }
+    }
+    result.evidence.push('Valid SNES internal cartridge header with matching checksum complement.');
   } else if (
     bytes.length >= 4 &&
     bytes[0] === 0x4e &&

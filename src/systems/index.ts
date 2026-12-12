@@ -6,3 +6,6 @@ systems.register(c64);
 
 import { nes } from './nes.js';
 systems.register(nes);
+
+import { snes } from './snes.js';
+systems.register(snes);
