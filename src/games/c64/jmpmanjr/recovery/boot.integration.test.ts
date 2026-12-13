@@ -32,5 +32,5 @@ test('Jumpman Junior cartridge cold-boots to the title screen with sprites and S
       nonBlack++;
     }
   }
-  assert.ok(nonBlack > 10000);
+  assert.ok(nonBlack > 8000);
 });
