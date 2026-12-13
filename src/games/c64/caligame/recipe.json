@@ -1,0 +1,17 @@
+{
+  "id": "caligame-epyx-1987",
+  "title": "California Games",
+  "system": "c64",
+  "timing": "pal-6569",
+  "joystickPort": 2,
+  "consoleRoms": true,
+  "mediaDirectory": "roms/c64/caligame",
+  "media": [
+    {
+      "name": "California_Games_Side_1.tap",
+      "role": "tape",
+      "sha256": "1db0ee1a84eb160ac67bb56ce22f82b018921ca7585dd4866e89720c77534f69",
+      "boot": true
+    }
+  ]
+}

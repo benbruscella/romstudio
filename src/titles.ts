@@ -6,6 +6,13 @@ import { buildTetrisWeb } from './games/nes/tetris/recovery/build.js';
 import { repositoryRoot } from './paths.js';
 import { bootElite } from './games/c64/elite/recovery/boot.js';
 import { buildEliteWeb } from './games/c64/elite/recovery/build.js';
+import { buildBcquestWeb } from './games/c64/bcquest/recovery/build.js';
+import { buildJmpmanjrWeb } from './games/c64/jmpmanjr/recovery/build.js';
+import { buildUridiumWeb } from './games/c64/uridium/recovery/build.js';
+import { buildBeachheadWeb } from './games/c64/beachhead/recovery/build.js';
+import { buildGooniesWeb } from './games/c64/goonies/recovery/build.js';
+import { buildBoulderdashWeb } from './games/c64/boulderdash/recovery/build.js';
+import { buildCaligameWeb } from './games/c64/caligame/recovery/build.js';
 import { bootTrial } from './games/c64/lemmings/recovery/boot.js';
 import { bootNebulus } from './games/c64/nebulus/recovery/boot.js';
 import { buildWeb, defaultWebDirectory } from './games/c64/lemmings/recovery/build.js';
@@ -22,6 +29,76 @@ import { buildSmwWeb } from './games/snes/smw/recovery/build.js';
 /** Node-side composition root. Per-title launch/recovery belongs in its recipe
  * and adapter; the CLI uses the same build/serve flow for either title. */
 export const titles = {
+  'c64/bcquest': {
+    system: 'c64',
+    id: 'bcquest',
+    name: "BC's Quest for Tires",
+    web: buildBcquestWeb,
+    webDirectory: gameBuildDirectory('c64/bcquest'),
+    defaultPort: 4183,
+    mediaDirectory: join(repositoryRoot, 'roms/c64/bcquest'),
+    controls: 'Arrows: speed/duck · Space: jump/start · F1: options',
+  },
+  'c64/jmpmanjr': {
+    system: 'c64',
+    id: 'jmpmanjr',
+    name: 'Jumpman Junior',
+    web: buildJmpmanjrWeb,
+    webDirectory: gameBuildDirectory('c64/jmpmanjr'),
+    defaultPort: 4184,
+    mediaDirectory: join(repositoryRoot, 'roms/c64/jmpmanjr'),
+    controls: '1–4: players · 1–8: speed · Arrows: move/climb · Space: jump',
+  },
+  'c64/uridium': {
+    system: 'c64',
+    id: 'uridium',
+    name: 'Uridium',
+    web: buildUridiumWeb,
+    webDirectory: gameBuildDirectory('c64/uridium'),
+    defaultPort: 4185,
+    mediaDirectory: join(repositoryRoot, 'roms/c64/uridium'),
+    controls: 'Arrows: fly/flip · Space: fire/start · P: pause',
+  },
+  'c64/beachhead': {
+    system: 'c64',
+    id: 'beachhead',
+    name: 'Beach-Head',
+    web: buildBeachheadWeb,
+    webDirectory: gameBuildDirectory('c64/beachhead'),
+    defaultPort: 4187,
+    mediaDirectory: join(repositoryRoot, 'roms/c64/beachhead'),
+    controls: 'Arrows: steer/aim · Space: fire/start · F1/F3: options',
+  },
+  'c64/goonies': {
+    system: 'c64',
+    id: 'goonies',
+    name: 'The Goonies',
+    web: buildGooniesWeb,
+    webDirectory: gameBuildDirectory('c64/goonies'),
+    defaultPort: 4188,
+    mediaDirectory: join(repositoryRoot, 'roms/c64/goonies'),
+    controls: 'Arrows: move/climb · Space: jump/start · Return: switch Goonie',
+  },
+  'c64/boulderdash': {
+    system: 'c64',
+    id: 'boulderdash',
+    name: 'Boulder Dash',
+    web: buildBoulderdashWeb,
+    webDirectory: gameBuildDirectory('c64/boulderdash'),
+    defaultPort: 4189,
+    mediaDirectory: join(repositoryRoot, 'roms/c64/boulderdash'),
+    controls: 'Arrows: dig/move · Space: start / grab adjacent · F1/F3: cave/level',
+  },
+  'c64/caligame': {
+    system: 'c64',
+    id: 'caligame',
+    name: 'California Games',
+    web: buildCaligameWeb,
+    webDirectory: gameBuildDirectory('c64/caligame'),
+    defaultPort: 4190,
+    mediaDirectory: join(repositoryRoot, 'roms/c64/caligame'),
+    controls: 'Space: continue (title & soundtrack study)',
+  },
   'c64/elite': {
     system: 'c64',
     id: 'elite',

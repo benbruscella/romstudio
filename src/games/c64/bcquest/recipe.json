@@ -1,0 +1,17 @@
+{
+  "id": "bcquest-sierra-1983",
+  "title": "BC's Quest for Tires",
+  "system": "c64",
+  "timing": "pal-6569",
+  "joystickPort": 2,
+  "consoleRoms": true,
+  "mediaDirectory": "roms/c64/bcquest",
+  "media": [
+    {
+      "name": "bcquest.80",
+      "role": "cartridge",
+      "sha256": "dfc506862b7a52d59c83a774a33ce2dc227b639d83dc16b3142aa3f4386e4720",
+      "boot": true
+    }
+  ]
+}

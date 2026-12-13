@@ -1,0 +1,17 @@
+{
+  "id": "boulderdash-firststar-1984",
+  "title": "Boulder Dash",
+  "system": "c64",
+  "timing": "pal-6569",
+  "joystickPort": 2,
+  "consoleRoms": true,
+  "mediaDirectory": "roms/c64/boulderdash",
+  "media": [
+    {
+      "name": "Pack_of_Aces_Side_A.tap",
+      "role": "tape",
+      "sha256": "3fe2c96b092eaaa4413e75e99bc563ec2b16a8ec9105e79f6df3b1dc2040f8a6",
+      "boot": true
+    }
+  ]
+}

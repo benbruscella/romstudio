@@ -1,0 +1,17 @@
+{
+  "id": "uridium-hewson-1986",
+  "title": "Uridium",
+  "system": "c64",
+  "timing": "pal-6569",
+  "joystickPort": 2,
+  "consoleRoms": true,
+  "mediaDirectory": "roms/c64/uridium",
+  "media": [
+    {
+      "name": "Uridium.tap",
+      "role": "tape",
+      "sha256": "54a008f50887d385dc0f44f15e7f0ae89d04a6393bf88e3102858318598ea7eb",
+      "boot": true
+    }
+  ]
+}

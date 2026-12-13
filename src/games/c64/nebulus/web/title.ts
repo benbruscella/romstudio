@@ -1,19 +1,17 @@
 import { NebulusPlayer } from '../player.js';
-import type { BrowserTitle } from '../../../../web/shell-types.js';
 import {
   c64ControlsFromBrowser,
   replayC64Controls,
   type RecordedControls,
 } from '../../../../systems/c64/input.js';
 import type { C64Checkpoint } from '../../../../systems/c64/snapshot.js';
-export const nebulus: BrowserTitle = {
+import { c64BrowserTitle } from '../../../../systems/c64/title.js';
+
+export const nebulus = c64BrowserTitle({
   id: 'nebulus',
   title: 'Tower Toppler',
   eyebrow: 'NEBULUS / TOWER 01',
   edition: 'FIRST TOWER TRIAL',
-  display: { width: 320, height: 200, frameSeconds: 19656 / 985248 },
-  audioSupported: true,
-  audioDescription: 'Approximate SID sound',
   goal: 'MAKE THE CLIMB',
   heading: 'One tower. A long way up.',
   description:
@@ -36,10 +34,10 @@ export const nebulus: BrowserTitle = {
     { text: 'Title state and controls', href: './learn/nebulus-player.ts' },
     { text: 'Gameplay and shared runtime', href: './learn/NEBULUS-GAMEPLAY.md' },
   ],
-  create(checkpoint, step, input, recording) {
+  createPlayer(checkpoint, step, input, recording) {
     const controlsAt = recording
       ? replayC64Controls(recording as RecordedControls[])
-      : (frame: number) => c64ControlsFromBrowser(input(frame));
+      : (frame: number) => c64ControlsFromBrowser(input(frame), {});
     const player = new NebulusPlayer(checkpoint as C64Checkpoint, step, controlsAt);
     return {
       get controlFrames() {
@@ -69,5 +67,6 @@ export const nebulus: BrowserTitle = {
       selected: () => false,
     };
   },
-};
+});
+
 export { nebulus as title };

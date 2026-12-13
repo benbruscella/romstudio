@@ -7,6 +7,7 @@ import { D64Image } from '../../../../media/d64.js';
 import { AddressSpace } from '../../../../memory.js';
 import { Machine } from '../../../../runtime/mos6502.js';
 import { C64SystemBus } from '../../../../systems/c64/system.js';
+import { seedPostBasicWorkspace } from '../../../../systems/c64/recipe.js';
 import { captureC64 } from '../../../../systems/c64/snapshot.js';
 import { EliteStartup } from '../code/startup.js';
 import { recover } from '../../../../transpiler/recover.js';
@@ -52,18 +53,7 @@ export async function bootElite(options: StartupOptions = {}) {
       bus = new C64SystemBus(space),
       machine = new Machine(bus);
     machine.pc = recipe.launch.entry;
-    for (const [start, end] of [
-      [2, 0x102],
-      [0x200, 0x400],
-    ]) {
-      for (let address = start!; address < end!; address++) {
-        bus.seed(address, 0);
-      }
-    }
-    bus.seed(0xae, load.end & 255);
-    bus.seed(0xaf, load.end >>> 8);
-    bus.seed(0x330, 0xa5);
-    bus.seed(0x331, 0xf4);
+    seedPostBasicWorkspace(bus, load.end);
     const title = new EliteStartup(bus);
     return { bus, machine, title };
   };

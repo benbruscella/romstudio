@@ -1,0 +1,17 @@
+{
+  "id": "goonies-datasoft-1985",
+  "title": "The Goonies",
+  "system": "c64",
+  "timing": "pal-6569",
+  "joystickPort": 2,
+  "consoleRoms": true,
+  "mediaDirectory": "roms/c64/goonies",
+  "media": [
+    {
+      "name": "Goonies.tap",
+      "role": "tape",
+      "sha256": "411e879fb5aa7361945c3156f21956f03586d1d4ab666cdf62171387e60e7e58",
+      "boot": true
+    }
+  ]
+}

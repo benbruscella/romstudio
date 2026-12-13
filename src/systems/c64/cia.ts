@@ -62,6 +62,10 @@ export class Cia6526 {
   get irq(): boolean {
     return !!(this.pending & this.mask & 31);
   }
+  /** Latch a falling edge on the CIA FLAG1 pin (e.g. Datasette tape pulse). */
+  flag(): void {
+    this.pending |= 0x10;
+  }
   advance(cycles: number): void {
     if (this.a.control & 0x20 && this.a.control & 1) {
       throw new ExecutionGap('cia-cnt', this.base + 14, 'External CNT timer clock is unsupported.');
@@ -129,11 +133,7 @@ export class Cia6526 {
       return this.b.control;
     }
     if (r >= 8 && r <= 12) {
-      throw new ExecutionGap(
-        'cia-feature',
-        this.base + r,
-        'CIA TOD and serial reads are not implemented.',
-      );
+      return this.registers[r]!;
     }
     return this.registers[r]!;
   }

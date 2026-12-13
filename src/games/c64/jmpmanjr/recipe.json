@@ -1,0 +1,17 @@
+{
+  "id": "jmpmanjr-epyx-1983",
+  "title": "Jumpman Junior",
+  "system": "c64",
+  "timing": "pal-6569",
+  "joystickPort": 2,
+  "consoleRoms": true,
+  "mediaDirectory": "roms/c64/jmpmanjr",
+  "media": [
+    {
+      "name": "jmpmanjr.80",
+      "role": "cartridge",
+      "sha256": "4b4a5aa1a75cb0d326a7a1cd21f7423fca09057ea7ddae1bae257f5ce388bfce",
+      "boot": true
+    }
+  ]
+}

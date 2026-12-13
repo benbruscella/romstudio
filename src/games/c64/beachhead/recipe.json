@@ -1,0 +1,17 @@
+{
+  "id": "beachhead-access-1983",
+  "title": "Beach-Head",
+  "system": "c64",
+  "timing": "pal-6569",
+  "joystickPort": 2,
+  "consoleRoms": true,
+  "mediaDirectory": "roms/c64/beachhead",
+  "media": [
+    {
+      "name": "Beach-Head.tap",
+      "role": "tape",
+      "sha256": "46f0f2f175d7e32a7c2a9c7d7c181c25490271ae967f6edc4547bc1802ec6799",
+      "boot": true
+    }
+  ]
+}
