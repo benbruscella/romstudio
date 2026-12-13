@@ -285,6 +285,7 @@ const desk = deskView({
   button: get<HTMLButtonElement>('desk-toggle'),
   section: get('desk'),
   symbolsUrl: './desk/symbols.json',
+  canvas,
   target: () => {
     const callbacks = {
       pause: () => {

@@ -1,6 +1,13 @@
 import { ObservationIndex, loadSymbols, sourcePageFor, symbolAt } from './observations.js';
 import { systemDiagram } from './diagram.js';
-import type { DeskProcessorState, DeskState, DeskSymbol, DeskTarget } from './types.js';
+import type {
+  DeskCheckpoint,
+  DeskPixelInfo,
+  DeskProcessorState,
+  DeskState,
+  DeskSymbol,
+  DeskTarget,
+} from './types.js';
 
 const element = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -44,7 +51,11 @@ export async function createDesk(
   root: HTMLElement,
   target: DeskTarget,
   options: { symbolsUrl: string },
-): Promise<{ refresh(): Promise<void>; close(): Promise<void> }> {
+): Promise<{
+  refresh(): Promise<void>;
+  inspectPixel(x: number, y: number): Promise<void>;
+  close(): Promise<void>;
+}> {
   const wide = target.system === 'n64',
     width = wide ? 8 : target.system === 'snes' ? 6 : 4,
     limit = wide ? 2 ** 32 : target.system === 'snes' ? 2 ** 24 : 65536;
@@ -139,10 +150,52 @@ export async function createDesk(
   let memoryAddress = target.memory[0]?.start ?? 0;
   memoryInput.value = hex(memoryAddress, width);
 
+  // Rewind filmstrip
+  const rewindSection = element('section', undefined, 'desk-card desk-rewind');
+  rewindSection.append(element('h3', 'Rewind filmstrip'));
+  const filmstrip = element('div', undefined, 'desk-filmstrip');
+  filmstrip.setAttribute('aria-label', 'Rewind checkpoints');
+  const rewindNote = element(
+    'p',
+    'Step frames or run to record checkpoints; click any checkpoint to rewind.',
+    'desk-note',
+  );
+  rewindSection.append(filmstrip, rewindNote);
+  if (!target.checkpoints || !target.rewind) {
+    rewindSection.hidden = true;
+  }
+
+  // Click-a-Pixel Archaeology
+  const pixelSection = element('section', undefined, 'desk-card desk-pixel');
+  pixelSection.append(element('h3', 'Pixel archaeology'));
+  const pixelBody = element('div', undefined, 'desk-pixel-body');
+  pixelBody.append(
+    element(
+      'p',
+      'Click any pixel on the paused screen to inspect its color, framebuffer/tile address, and sprites.',
+      'desk-note',
+    ),
+  );
+  pixelSection.append(pixelBody);
+  if (!target.inspectPixel) {
+    pixelSection.hidden = true;
+  }
+
   const diagram = element('details', undefined, 'desk-card');
   diagram.append(element('summary', 'System diagram'), systemDiagram(target.system));
 
-  root.append(header, controls, status, processors, counters, breakSection, memorySection, diagram);
+  root.append(
+    header,
+    controls,
+    status,
+    processors,
+    counters,
+    rewindSection,
+    pixelSection,
+    breakSection,
+    memorySection,
+    diagram,
+  );
 
   const button = (label: string, titleText: string, action: () => Promise<void>) => {
     const node = element('button', label);
@@ -193,6 +246,103 @@ export async function createDesk(
   button('Restart', 'Restart from the launch checkpoint, paused', () =>
     guarded(() => target.restart()),
   );
+  let savedCheckpoints: DeskCheckpoint[] = [];
+  const rewindButton =
+    target.checkpoints && target.rewind
+      ? button('◀ Rewind', 'Jump back to the previous recorded checkpoint', () =>
+          guarded(async () => {
+            if (savedCheckpoints.length < 2) {
+              return undefined;
+            }
+            const previousCheckpoint = savedCheckpoints[savedCheckpoints.length - 2]!;
+            return target.rewind!(previousCheckpoint.id);
+          }),
+        )
+      : undefined;
+  if (rewindButton) {
+    rewindButton.disabled = true;
+  }
+
+  const renderFilmstrip = async () => {
+    if (!target.checkpoints || !target.rewind) {
+      return;
+    }
+    savedCheckpoints = await target.checkpoints();
+    if (rewindButton) {
+      rewindButton.disabled = savedCheckpoints.length < 2;
+    }
+    filmstrip.replaceChildren();
+    if (!savedCheckpoints.length) {
+      rewindNote.textContent = 'No checkpoints recorded yet.';
+      return;
+    }
+    rewindNote.textContent =
+      savedCheckpoints.length > 1
+        ? `${savedCheckpoints.length} checkpoints stored; click any frame to rewind.`
+        : 'Step a frame or run to add rewindable checkpoints.';
+    for (let i = 0; i < savedCheckpoints.length; i++) {
+      const cp = savedCheckpoints[i]!;
+      const pill = element(
+        'button',
+        `F${cp.frame} · $${hex(cp.pc, width)}`,
+        i === savedCheckpoints.length - 1 ? 'desk-checkpoint current' : 'desk-checkpoint',
+      );
+      pill.type = 'button';
+      pill.title = `${cp.label} (frame ${cp.frame}, PC $${hex(cp.pc, width)})`;
+      pill.disabled = i === savedCheckpoints.length - 1;
+      pill.addEventListener('click', () => {
+        void guarded(() => target.rewind!(cp.id));
+      });
+      filmstrip.append(pill);
+    }
+  };
+
+  let lastPixelCoords: { x: number; y: number } | undefined;
+  const renderPixel = (info: DeskPixelInfo | undefined) => {
+    pixelBody.replaceChildren();
+    if (!info) {
+      pixelBody.append(
+        element(
+          'p',
+          'Click any pixel on the paused screen to inspect its color, framebuffer/tile address, and sprites.',
+          'desk-note',
+        ),
+      );
+      return;
+    }
+    const headline = element('div', undefined, 'desk-pixel-head');
+    const swatch = element('span', '', 'desk-pixel-swatch');
+    swatch.style.backgroundColor = info.hex;
+    swatch.title = info.hex;
+    headline.append(swatch, element('strong', info.summary));
+    const list = element('dl', undefined, 'desk-counters');
+    for (const detail of info.details) {
+      list.append(element('dt', detail.name), element('dd', detail.value));
+    }
+    pixelBody.append(headline, list);
+    if (info.memory) {
+      const jump = element('button', info.memory.label, 'desk-pixel-jump');
+      jump.type = 'button';
+      jump.addEventListener('click', () => {
+        if (target.memory.some((m) => m.id === info.memory!.space)) {
+          space.value = info.memory!.space;
+        }
+        memoryAddress = info.memory!.address & ~15;
+        memoryInput.value = hex(memoryAddress, width);
+        void showMemory();
+        memorySection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+      pixelBody.append(jump);
+    }
+  };
+  const inspectPixel = async (x: number, y: number) => {
+    if (!target.inspectPixel) {
+      return;
+    }
+    lastPixelCoords = { x, y };
+    const info = await target.inspectPixel(x, y);
+    renderPixel(info);
+  };
 
   const renderBreakpoints = () => {
     breakList.replaceChildren();
@@ -396,11 +546,16 @@ export async function createDesk(
       counters.append(element('dt', counter.name), element('dd', counter.value));
     }
     await showMemory();
+    await renderFilmstrip();
+    if (lastPixelCoords && target.inspectPixel) {
+      renderPixel(await target.inspectPixel(lastPixelCoords.x, lastPixelCoords.y));
+    }
   };
 
   await guarded(() => opened);
   return {
     refresh: () => guarded(() => target.state()),
+    inspectPixel,
     async close() {
       target.interrupt();
       await target.close();

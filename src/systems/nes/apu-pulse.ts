@@ -84,4 +84,15 @@ export class NesPulse {
       envelope: this.envelope.snapshot(),
     };
   }
+  restore(state: ReturnType<NesPulse['snapshot']>): void {
+    this.enabled = state.enabled;
+    this.length = state.length;
+    this.period = state.period;
+    this.timer = state.timer;
+    this.phase = state.phase;
+    this.sweep = state.sweep;
+    this.sweepDivider = state.sweepDivider;
+    this.sweepReload = state.sweepReload;
+    this.envelope.restore(state.envelope);
+  }
 }

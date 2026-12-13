@@ -68,6 +68,16 @@ export class NesTriangle {
       phase: this.phase,
     };
   }
+  restore(state: ReturnType<NesTriangle['snapshot']>): void {
+    this.enabled = state.enabled;
+    this.length = state.length;
+    this.control = state.control;
+    this.linear = state.linear;
+    this.reload = state.reload;
+    this.period = state.period;
+    this.timer = state.timer;
+    this.phase = state.phase;
+  }
 }
 
 /** Fifteen-bit shift register, with distinct long/short feedback taps. */
@@ -119,6 +129,14 @@ export class NesNoise {
       shift: this.shift,
       envelope: this.envelope.snapshot(),
     };
+  }
+  restore(state: ReturnType<NesNoise['snapshot']>): void {
+    this.enabled = state.enabled;
+    this.length = state.length;
+    this.control = state.control;
+    this.timer = state.timer;
+    this.shift = state.shift;
+    this.envelope.restore(state.envelope);
   }
 }
 
@@ -231,5 +249,21 @@ export class NesDmc {
       reads: this.reads,
       dmaReadyAt: this.dmaReadyAt,
     };
+  }
+  restore(state: ReturnType<NesDmc['snapshot']>): void {
+    this.control = state.control;
+    this.level = state.level;
+    this.sampleAddress = state.sampleAddress;
+    this.sampleLength = state.sampleLength;
+    this.address = state.address;
+    this.remaining = state.remaining;
+    this.buffer = state.buffer ?? undefined;
+    this.timer = state.timer;
+    this.shift = state.shift;
+    this.bits = state.bits;
+    this.silent = state.silent;
+    this.irq = state.irq;
+    this.reads = state.reads;
+    this.dmaReadyAt = state.dmaReadyAt;
   }
 }

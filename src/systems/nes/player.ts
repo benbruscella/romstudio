@@ -1,6 +1,7 @@
 import { Diagnostic } from '../../contracts.js';
 import { Machine } from '../../runtime/mos6502.js';
 import { FrameClock, type RecoveryGap } from '../../runtime/frame.js';
+import type { DeskPixelInfo } from '../../web/desk/types.js';
 import { NesSystemBus, type NesLaunch } from './system.js';
 import { NesAudio } from './apu-audio.js';
 
@@ -88,6 +89,97 @@ export class NesPlayer {
   }
   takeAudio(): Float32Array {
     return this.audio?.take() ?? new Float32Array();
+  }
+  /** In-memory rewind snapshot for ROM Desk. */
+  snapshot() {
+    return {
+      bus: this.bus.snapshot(),
+      cpu: this.machine.snapshot(),
+      clock: this.clock.snapshot(),
+      pixels: this.display.pixels.slice(),
+      controlFrames: this.controlFrames,
+      lastInput: this.lastInput,
+      gap: this.gap ? { ...this.gap } : undefined,
+    };
+  }
+  restore(state: ReturnType<NesPlayer['snapshot']>): void {
+    this.bus.restore(state.bus);
+    Object.assign(this.machine, state.cpu);
+    this.clock.restore(state.clock);
+    this.display.pixels.set(state.pixels);
+    this.controlFrames = state.controlFrames;
+    this.lastInput = state.lastInput;
+    this.gap = state.gap ? { ...state.gap } : undefined;
+  }
+  /** Click-a-Pixel Archaeology for NES PPU (256×240). */
+  inspectPixel(x: number, y: number): DeskPixelInfo | undefined {
+    const width = 256;
+    const height = 240;
+    if (x < 0 || y < 0 || x >= width || y >= height) {
+      return undefined;
+    }
+    const ppu = this.display;
+    const idx = (y * width + x) * 4;
+    const r = ppu.pixels[idx] ?? 0;
+    const g = ppu.pixels[idx + 1] ?? 0;
+    const b = ppu.pixels[idx + 2] ?? 0;
+    const a = ppu.pixels[idx + 3] ?? 255;
+    const hex2 = (v: number) => (v & 0xff).toString(16).toUpperCase().padStart(2, '0');
+    const hex4 = (v: number) => (v & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+    const hexColor = `#${hex2(r)}${hex2(g)}${hex2(b)}`;
+    const scrollX = ((ppu.t & 0x1f) << 3) | (ppu.fineX & 7) | (ppu.t & 0x400 ? 256 : 0);
+    const scrollY =
+      (((ppu.t >>> 5) & 0x1f) << 3) | ((ppu.t >>> 12) & 7) | (ppu.t & 0x800 ? 240 : 0);
+    const sx = (x + scrollX) % 512;
+    const sy = (y + scrollY) % 480;
+    const nt = (sy >= 240 ? 2 : 0) | (sx >= 256 ? 1 : 0);
+    const tx = (sx & 255) >>> 3;
+    const ty = (sy % 240) >>> 3;
+    const ntAddr = 0x2000 + nt * 0x400 + ty * 32 + tx;
+    const ntOff = this.bus.cartridge.ntBase[nt]! + ty * 32 + tx;
+    const tileId = ppu.nametables[ntOff] ?? 0;
+    const attrAddr = 0x2000 + nt * 0x400 + 0x3c0 + ((ty >>> 2) << 3) + (tx >>> 2);
+    const attrByte =
+      ppu.nametables[this.bus.cartridge.ntBase[nt]! + 0x3c0 + ((ty >>> 2) << 3) + (tx >>> 2)] ?? 0;
+    const attrShift = ((ty & 2) << 1) | (tx & 2);
+    const bgPal = (attrByte >>> attrShift) & 3;
+    const bgTable = ppu.ctrl & 16 ? '$1000' : '$0000';
+    const sprHeight = ppu.ctrl & 32 ? 16 : 8;
+    const hits: string[] = [];
+    for (let sp = 0; sp < 64 && hits.length < 4; sp++) {
+      const base = sp * 4;
+      const top = ppu.oam[base]! + 1;
+      const left = ppu.oam[base + 3]!;
+      if (x >= left && x < left + 8 && y >= top && y < top + sprHeight) {
+        const spTile = ppu.oam[base + 1]!;
+        const spPal = ppu.oam[base + 2]! & 3;
+        hits.push(`#${sp} (tile $${hex2(spTile)}, pal ${spPal})`);
+      }
+    }
+    return {
+      x,
+      y,
+      width,
+      height,
+      rgba: [r, g, b, a],
+      hex: hexColor,
+      summary: `NES PPU · NT $${hex4(ntAddr)} tile $${hex2(tileId)} (pal ${bgPal})`,
+      details: [
+        { name: 'Coordinates', value: `(${x}, ${y}) · scroll (${sx}, ${sy})` },
+        { name: 'RGB', value: `${hexColor} (${r}, ${g}, ${b})` },
+        {
+          name: 'PPUCTRL / MASK',
+          value: `$${hex2(ppu.ctrl)} / $${hex2(ppu.mask)} · BG ${bgTable}`,
+        },
+        {
+          name: 'Nametable tile',
+          value: `$${hex4(ntAddr)} = $${hex2(tileId)} · attr $${hex4(attrAddr)} (pal ${bgPal})`,
+        },
+        { name: 'Backdrop color', value: `Palette $3F00 = $${hex2(ppu.palette[0] ?? 0)}` },
+        { name: 'OAM sprites', value: hits.length ? hits.join(', ') : 'None' },
+      ],
+      memory: { space: 'cpu', address: 0x0200, label: 'Jump to OAM shadow RAM ($0200)' },
+    };
   }
 }
 export function replayNesControls(recording: readonly RecordedNesControls[]) {

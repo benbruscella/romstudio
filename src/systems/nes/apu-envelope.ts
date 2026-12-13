@@ -33,4 +33,10 @@ export class NesEnvelope {
       decay: this.decay,
     };
   }
+  restore(state: ReturnType<NesEnvelope['snapshot']>): void {
+    this.control = state.control;
+    this.restart = state.restart;
+    this.divider = state.divider;
+    this.decay = state.decay;
+  }
 }

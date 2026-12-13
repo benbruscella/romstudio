@@ -10,6 +10,7 @@ export function deskView(options: {
   section: HTMLElement;
   target: () => DeskTarget;
   symbolsUrl: string;
+  canvas?: HTMLCanvasElement;
 }): { ready(): void; readonly wanted: boolean } {
   let panel: Awaited<ReturnType<typeof createDesk>> | undefined,
     opening: Promise<void> | undefined,
@@ -84,6 +85,30 @@ export function deskView(options: {
     }
     wanted = data.view === 'desk';
     apply();
+  });
+  options.canvas?.addEventListener('click', (event) => {
+    if (!panel || !options.canvas) {
+      return;
+    }
+    const rect = options.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+    const x = Math.max(
+      0,
+      Math.min(
+        options.canvas.width - 1,
+        Math.floor(((event.clientX - rect.left) * options.canvas.width) / rect.width),
+      ),
+    );
+    const y = Math.max(
+      0,
+      Math.min(
+        options.canvas.height - 1,
+        Math.floor(((event.clientY - rect.top) * options.canvas.height) / rect.height),
+      ),
+    );
+    void panel.inspectPixel(x, y);
   });
   return {
     /** Whether Desk should be open (for example from a direct `?desk=1` link). */

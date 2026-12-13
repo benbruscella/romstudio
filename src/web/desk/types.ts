@@ -46,7 +46,25 @@ export interface DeskRun {
   /** Frames to run before pausing again if no breakpoint is reached. */
   frames: number;
 }
-/** One system adapter. C64/NES answer synchronously from the page; the N64
+export interface DeskCheckpoint {
+  id: number;
+  frame: number;
+  pc: number;
+  label: string;
+}
+export interface DeskPixelInfo {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rgba: [number, number, number, number];
+  hex: string;
+  summary: string;
+  details: DeskValue[];
+  /** Optional jump target for the ROM Desk Memory hex dump. */
+  memory?: { space: string; address: number; label: string };
+}
+/** One system adapter. C64/NES/SNES answer synchronously from the page; the N64
  * forwards each call to its machine worker. */
 export interface DeskTarget {
   readonly system: 'c64' | 'nes' | 'snes' | 'n64';
@@ -63,6 +81,11 @@ export interface DeskTarget {
   interrupt(): void;
   read(space: string, address: number, length: number): Promise<(number | undefined)[]>;
   restart(): Promise<DeskState>;
+  /** Optional Rewind filmstrip: list saved checkpoints and restore one. */
+  checkpoints?(): Promise<DeskCheckpoint[]>;
+  rewind?(id: number): Promise<DeskState>;
+  /** Optional Click-a-Pixel Archaeology on the paused display canvas. */
+  inspectPixel?(x: number, y: number): Promise<DeskPixelInfo | undefined>;
 }
 export interface DeskSymbol {
   start: number;

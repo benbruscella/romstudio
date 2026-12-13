@@ -127,12 +127,16 @@ const deskTarget: DeskTarget = {
   read: (space: string, address: number, length: number) =>
     deskCall({ op: 'read', space, address, length }),
   restart: () => deskCall({ op: 'restart' }),
+  checkpoints: () => deskCall({ op: 'checkpoints' }),
+  rewind: (id: number) => deskCall({ op: 'rewind', id }),
+  inspectPixel: (x: number, y: number) => deskCall({ op: 'inspectPixel', x, y }),
 };
 const desk = deskView({
   button: get<HTMLButtonElement>('desk-toggle'),
   section: get('desk'),
   symbolsUrl: new URL('../../../desk/symbols.json', import.meta.url).href,
   target: () => deskTarget,
+  canvas,
 });
 function startSound(): void {
   if (!sound || !running) {

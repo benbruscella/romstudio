@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ObservationIndex, symbolAt, sourcePageFor } from './observations.js';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { repositoryRoot } from '../../paths.js';
+import { ObservationIndex, loadSymbols, symbolAt, sourcePageFor } from './observations.js';
 import { parseDeskAddress } from './panel.js';
 import { identifyMedia, n64CanonicalBytes } from '../library/identify.js';
 import type { DeskSymbol } from './types.js';
@@ -120,4 +123,24 @@ test('media identification: exact hash, other release by header or name, unknown
     'other-release',
   );
   assert.equal(identifyMedia('mystery.bin', new Uint8Array(10), 'ff', known).kind, 'unknown');
+});
+
+test('curated N64 and SNES symbol files load and resolve documented addresses', async () => {
+  for (const [game, addr, expected] of [
+    ['n64/quake64', 0x80000400, /Entry/],
+    ['n64/quake64', 0x8005f854, /context restore/],
+    ['n64/dk64', 0x80000400, /Entry/],
+    ['n64/dk64', 0x8060f420, /scheduler/],
+    ['snes/smw', 0x008000, /Reset/i],
+  ] as const) {
+    const raw = await readFile(
+      join(repositoryRoot, 'src/games', game, 'desk/symbols.json'),
+      'utf8',
+    );
+    const loaded = await loadSymbols('symbols.json', async () => new Response(raw));
+    assert.ok(loaded.length >= 2, `${game} has curated symbols`);
+    const found = symbolAt(loaded, addr);
+    assert.ok(found, `${game} resolves $${addr.toString(16)}`);
+    assert.match(found.name, expected);
+  }
 });

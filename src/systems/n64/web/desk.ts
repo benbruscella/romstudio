@@ -1,5 +1,6 @@
 import type { N64Player } from '../player.js';
-import type { DeskState, DeskValue } from '../../../web/desk/types.js';
+import { decodeRdpDepth } from '../rdp-pixels.js';
+import type { DeskPixelInfo, DeskState, DeskValue } from '../../../web/desk/types.js';
 
 /** ROM Desk inside the N64 machine worker (docs/DESK.md). Reads are
  * side-effect free: RDRAM and RSP memories are read directly, never through
@@ -183,4 +184,68 @@ export function describeTick(
     parts.push(`RSP executed IMEM $${hex(before.rsp, 3)}`);
   }
   return parts.length ? parts.join('; ') + '.' : 'Devices advanced one tick.';
+}
+
+/** Click-a-Pixel Archaeology for N64 RDP/VI framebuffers. */
+export function n64DeskInspectPixel(
+  player: N64Player,
+  x: number,
+  y: number,
+): DeskPixelInfo | undefined {
+  const s = player.system;
+  const display = s.memory.display;
+  const video = s.memory.video;
+  const ram = s.memory.ram.bytes;
+  const width = display.colorImage.width;
+  const height = player.launch.height;
+  if (x < 0 || y < 0 || x >= width || y >= height) {
+    return undefined;
+  }
+  const pixels = player.pixels();
+  const idx = (y * width + x) * 4;
+  const r = pixels[idx] ?? 0;
+  const g = pixels[idx + 1] ?? 0;
+  const b = pixels[idx + 2] ?? 0;
+  const a = pixels[idx + 3] ?? 255;
+  const hexColor = `#${hex(r, 2)}${hex(g, 2)}${hex(b, 2)}`;
+  const bpp = display.colorImage.size === 3 ? 4 : 2;
+  const formatName = display.colorImage.size === 3 ? '32-bit RGBA8888' : '16-bit RGBA5551';
+  const colorBase = display.colorImage.address & 0x3ffffff;
+  const pixelPhys = colorBase + (y * width + x) * bpp;
+  const rawBytes: string[] = [];
+  for (let i = 0; i < bpp && pixelPhys + i < ram.length; i++) {
+    rawBytes.push(hex(ram[pixelPhys + i]!, 2));
+  }
+  const zBase = display.stateWords[0x3e * 2 + 1]! & 0x3ffffff;
+  const zPhys = zBase + (y * width + x) * 2;
+  let zText = 'Not mapped';
+  if (zBase > 0 && zPhys + 1 < ram.length) {
+    const packed = (ram[zPhys]! << 8) | ram[zPhys + 1]!;
+    const linearZ = decodeRdpDepth(packed);
+    zText = `$${hex(packed, 4)} (Z=${linearZ.toLocaleString()}, dZ=${packed & 3}) @ $${hex(zPhys, 6)}`;
+  }
+  const viOrigin = video.registers[1]! & 0xffffff;
+  const viWidth = video.registers[2]! & 0xfff;
+  const kseg0 = (0x80000000 | pixelPhys) >>> 0;
+  return {
+    x,
+    y,
+    width,
+    height,
+    rgba: [r, g, b, a],
+    hex: hexColor,
+    summary: `RDP ${formatName} · RDRAM $${hex(pixelPhys, 6)} · ${rawBytes.join(' ')}`,
+    details: [
+      { name: 'Coordinates', value: `(${x}, ${y}) of ${width}×${height}` },
+      { name: 'RGB', value: `${hexColor} (${r}, ${g}, ${b})` },
+      { name: 'Color image', value: `$${hex(colorBase, 6)} · ${formatName}` },
+      {
+        name: 'Pixel in RDRAM',
+        value: `$${hex(kseg0, 8)} (phys $${hex(pixelPhys, 6)}) = ${rawBytes.join(' ')}`,
+      },
+      { name: 'Z-buffer depth', value: zText },
+      { name: 'VI scanout', value: `ORIGIN $${hex(viOrigin, 6)} · WIDTH ${viWidth}` },
+    ],
+    memory: { space: 'rdram', address: kseg0, label: `Jump to RDRAM $${hex(kseg0, 8)}` },
+  };
 }

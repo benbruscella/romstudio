@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "space": "cpu",
+  "symbols": [
+    {
+      "start": 2147484032,
+      "end": 2147484043,
+      "name": "General exception vector",
+      "detail": "MIPS general exception entry at $80000180; jumps via $k0 to the libultra exception dispatcher at $800090B0.",
+      "evidence": "recovery/playback.ts observed trace"
+    },
+    {
+      "start": 2147484672,
+      "end": 2147484723,
+      "name": "Entry: clear BSS, start boot",
+      "detail": "Clears $5F10 bytes of BSS starting at $80010720, sets the initial stack pointer to $80011520, and jumps to boot main at $800009D0.",
+      "evidence": "recovery/playback.ts observed trace"
+    },
+    {
+      "start": 2147486160,
+      "end": 2147486160,
+      "name": "Boot main",
+      "detail": "Initial boot entry jumped to from $8000042C; configures 8 MiB Expansion Pak RDRAM and decompresses the main engine into $805FB300..$80742000.",
+      "evidence": "recovery/playback.ts observed trace"
+    },
+    {
+      "start": 2147494380,
+      "end": 2147494447,
+      "name": "Deflate bitstream reader",
+      "detail": "High-frequency compressed-overlay bit extraction routine executed during engine and overlay inflation.",
+      "evidence": "recovery/playback.ts observed trace"
+    },
+    {
+      "start": 2147520688,
+      "end": 2147520688,
+      "name": "libultra exception dispatcher",
+      "detail": "Target of the $80000180 general exception vector handling interrupts and thread context switches.",
+      "evidence": "recovery/playback.ts observed trace"
+    },
+    {
+      "start": 2153837568,
+      "end": 2153837735,
+      "name": "Main engine scheduler loop",
+      "detail": "Inflated main engine loop active at the title launch checkpoint ($8060F420), polling OS message queues and dispatching tasks.",
+      "evidence": "recovery/playback.ts observed trace"
+    }
+  ]
+}

@@ -49,7 +49,10 @@ export type N64DeskRequest =
   | { op: 'run'; breakpoints: number[]; frames: number }
   | { op: 'interrupt' }
   | { op: 'read'; space: string; address: number; length: number }
-  | { op: 'restart' };
+  | { op: 'restart' }
+  | { op: 'checkpoints' }
+  | { op: 'rewind'; id: number }
+  | { op: 'inspectPixel'; x: number; y: number };
 export type N64WorkerReply =
   /** `ramBytes`: installed RDRAM, from the cartridge's declared hardware. */
   | {

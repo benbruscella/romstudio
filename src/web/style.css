@@ -744,3 +744,42 @@ footer a {
   width: 100%;
   margin-top: 8px;
 }
+body.desk-open canvas {
+  cursor: crosshair;
+}
+.desk-filmstrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.desk-checkpoint {
+  font: 11.5px var(--mono);
+  padding: 5px 9px;
+}
+.desk-checkpoint.current {
+  border-color: var(--green);
+  color: var(--green);
+  background: rgba(52, 211, 153, 0.12);
+  opacity: 1;
+}
+.desk-pixel-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.desk-pixel-swatch {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong);
+  flex: none;
+}
+.desk-pixel-jump {
+  margin-top: 10px;
+  font: 12px var(--mono);
+  color: var(--green);
+  border-color: rgba(52, 211, 153, 0.35);
+}
