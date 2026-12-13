@@ -16,6 +16,8 @@
   --accent-soft: rgba(52, 211, 153, 0.12);
   --sys-n64: #60a5fa;
   --sys-n64-soft: rgba(96, 165, 250, 0.14);
+  --sys-snes: #fbbf24;
+  --sys-snes-soft: rgba(251, 191, 36, 0.14);
   --sys-nes: #f87171;
   --sys-nes-soft: rgba(248, 113, 113, 0.14);
   --sys-c64: #c084fc;
@@ -320,6 +322,12 @@ h1 {
   color: var(--sys-n64);
 }
 
+.stat-pill.sys-snes {
+  border-color: rgba(251, 191, 36, 0.35);
+  background: var(--sys-snes-soft);
+  color: var(--sys-snes);
+}
+
 .stat-pill.sys-nes {
   border-color: rgba(248, 113, 113, 0.35);
   background: var(--sys-nes-soft);
@@ -386,6 +394,11 @@ h1 {
   box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.25);
 }
 
+.filter-pill.sys-snes.active {
+  border-color: var(--sys-snes);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.25);
+}
+
 .filter-pill.sys-nes.active {
   border-color: var(--sys-nes);
   box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.25);
@@ -405,6 +418,10 @@ h1 {
 
 .filter-pill.sys-n64 .pill-dot {
   background: var(--sys-n64);
+}
+
+.filter-pill.sys-snes .pill-dot {
+  background: var(--sys-snes);
 }
 
 .filter-pill.sys-nes .pill-dot {
@@ -464,6 +481,10 @@ h1 {
 
 .game-card.sys-n64:hover {
   border-color: rgba(96, 165, 250, 0.5);
+}
+
+.game-card.sys-snes:hover {
+  border-color: rgba(251, 191, 36, 0.5);
 }
 
 .game-card.sys-nes:hover {
@@ -549,6 +570,11 @@ h1 {
 .sys-pill.sys-n64 {
   color: var(--sys-n64);
   border-color: rgba(96, 165, 250, 0.45);
+}
+
+.sys-pill.sys-snes {
+  color: var(--sys-snes);
+  border-color: rgba(251, 191, 36, 0.45);
 }
 
 .sys-pill.sys-nes {
@@ -783,6 +809,10 @@ h1 {
   border-color: rgba(96, 165, 250, 0.45);
 }
 
+.platform-card.sys-snes:hover {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
 .platform-card.sys-nes:hover {
   border-color: rgba(248, 113, 113, 0.45);
 }
@@ -807,6 +837,12 @@ h1 {
   background: var(--sys-n64-soft);
   border-color: rgba(96, 165, 250, 0.35);
   color: var(--sys-n64);
+}
+
+.platform-emblem.sys-snes {
+  background: var(--sys-snes-soft);
+  border-color: rgba(251, 191, 36, 0.35);
+  color: var(--sys-snes);
 }
 
 .platform-emblem.sys-nes {
