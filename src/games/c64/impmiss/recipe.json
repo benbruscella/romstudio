@@ -1,0 +1,18 @@
+{
+  "id": "impmiss-epyx-1984",
+  "title": "Impossible Mission",
+  "system": "c64",
+  "timing": "pal-6569",
+  "joystickPort": 2,
+  "consoleRoms": true,
+  "delivery": "local",
+  "mediaDirectory": "roms/c64/impmiss",
+  "media": [
+    {
+      "name": "Impossible_Mission.tap",
+      "role": "tape",
+      "sha256": "a36dc23af791c33fd1e1de7deb256478beaf2d67bfe3b16cfdf160b744b8ff53",
+      "boot": true
+    }
+  ]
+}

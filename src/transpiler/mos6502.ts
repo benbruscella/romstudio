@@ -82,14 +82,39 @@ for (const def of definitions.split(';')) {
   });
 }
 /** Reviewed NMOS extensions are opt-in per recipe; the default ISA remains the
- * 151 documented opcodes. These read-and-discard NOPs are used as instruction
- * skips by the supplied Nebulus packer. See src/games/c64/nebulus/docs/BOOT.md. */
-export const NMOS_EXTENSIONS = new Map<number, Opcode>(
-  [0x1c, 0x3c, 0x5c, 0x7c, 0xdc, 0xfc].map((opcode) => [
+ * 151 documented opcodes. Includes read-and-discard NOPs used as instruction
+ * skips by C64 packers and turbo loaders (e.g. Nebulus, Cyberload). */
+export const NMOS_EXTENSIONS = new Map<number, Opcode>([
+  ...[0x1a, 0x3a, 0x5a, 0x7a, 0xda, 0xfa].map((opcode): [number, Opcode] => [
+    opcode,
+    { opcode, mnemonic: 'NOP', mode: 'imp', size: 1, cycles: 2, pagePenalty: false },
+  ]),
+  ...[0x80, 0x82, 0x89, 0xc2, 0xe2].map((opcode): [number, Opcode] => [
+    opcode,
+    { opcode, mnemonic: 'NOP', mode: 'imm', size: 2, cycles: 2, pagePenalty: false },
+  ]),
+  ...[0x04, 0x44, 0x64].map((opcode): [number, Opcode] => [
+    opcode,
+    { opcode, mnemonic: 'NOP', mode: 'zp', size: 2, cycles: 3, pagePenalty: false },
+  ]),
+  ...[0x14, 0x34, 0x54, 0x74, 0xd4, 0xf4].map((opcode): [number, Opcode] => [
+    opcode,
+    { opcode, mnemonic: 'NOP', mode: 'zpx', size: 2, cycles: 4, pagePenalty: false },
+  ]),
+  [0x0c, { opcode: 0x0c, mnemonic: 'NOP', mode: 'abs', size: 3, cycles: 4, pagePenalty: false }],
+  ...[0x1c, 0x3c, 0x5c, 0x7c, 0xdc, 0xfc].map((opcode): [number, Opcode] => [
     opcode,
     { opcode, mnemonic: 'NOP', mode: 'abx', size: 3, cycles: 4, pagePenalty: true },
   ]),
-);
+  // DCP (DEC + CMP): stable NMOS read-modify-write extension used by C64 tape loaders.
+  [0xc7, { opcode: 0xc7, mnemonic: 'DCP', mode: 'zp', size: 2, cycles: 5, pagePenalty: false }],
+  [0xd7, { opcode: 0xd7, mnemonic: 'DCP', mode: 'zpx', size: 2, cycles: 6, pagePenalty: false }],
+  [0xcf, { opcode: 0xcf, mnemonic: 'DCP', mode: 'abs', size: 3, cycles: 6, pagePenalty: false }],
+  [0xdf, { opcode: 0xdf, mnemonic: 'DCP', mode: 'abx', size: 3, cycles: 7, pagePenalty: false }],
+  [0xdb, { opcode: 0xdb, mnemonic: 'DCP', mode: 'aby', size: 3, cycles: 7, pagePenalty: false }],
+  [0xc3, { opcode: 0xc3, mnemonic: 'DCP', mode: 'izx', size: 2, cycles: 8, pagePenalty: false }],
+  [0xd3, { opcode: 0xd3, mnemonic: 'DCP', mode: 'izy', size: 2, cycles: 8, pagePenalty: false }],
+]);
 export interface DecodeOptions {
   undocumentedOpcodes?: readonly number[];
 }

@@ -126,8 +126,16 @@ export class C64RasterDisplay {
             base: this.base,
             active: this.display,
           };
+          const collisions = { sprite: 0, background: 0 };
           renderC64(
-            { ram: bus.bytes, known: bus.known, colour: bus.colour, registers: r, bank },
+            {
+              ram: bus.bytes,
+              known: bus.known,
+              colour: bus.colour,
+              registers: r,
+              bank,
+              ...(bus.chargen ? { chargen: bus.chargen } : {}),
+            },
             {
               start: y,
               end: y + 1,
@@ -135,8 +143,10 @@ export class C64RasterDisplay {
               foreground: this.foreground,
               spriteLines,
               characterLine,
+              collisions,
             },
           );
+          bus.vic.recordCollisions(collisions.sprite, collisions.background);
         }
         if (this.display) {
           if (this.row === 7) {

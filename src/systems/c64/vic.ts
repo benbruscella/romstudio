@@ -1,12 +1,16 @@
 import { ExecutionGap } from '../../runtime/mos6502.js';
-/** PAL raster register service. The clock is deterministic; DMA stalls, sprite
- * collisions and sub-instruction bus phases remain separate hardware work. */
+
+/** PAL raster register service with sprite-sprite ($D01E) and sprite-background
+ * ($D01F) collision latches. DMA stalls and sub-instruction bus phases remain
+ * approximated by C64RasterDisplay. */
 export class VicII {
   readonly registers = new Uint8Array(64);
   cycles = 0;
   rasterCompare = 0;
   irqFlags = 0;
   irqMask = 0;
+  spriteCollision = 0;
+  backgroundCollision = 0;
   constructor() {
     this.registers[0x11] = 0x1b;
     this.registers[0x16] = 0x08;
@@ -17,6 +21,20 @@ export class VicII {
   }
   get irq(): boolean {
     return !!(this.irqFlags & this.irqMask & 15);
+  }
+  recordCollisions(sprite: number, background: number): void {
+    if (sprite) {
+      if (this.spriteCollision === 0) {
+        this.irqFlags |= 4;
+      }
+      this.spriteCollision |= sprite & 0xff;
+    }
+    if (background) {
+      if (this.backgroundCollision === 0) {
+        this.irqFlags |= 2;
+      }
+      this.backgroundCollision |= background & 0xff;
+    }
   }
   advance(cycles: number): void {
     if (!Number.isInteger(cycles) || cycles < 0) {
@@ -37,12 +55,18 @@ export class VicII {
     if (r >= 0x2f) {
       return 255;
     }
-    if ([0x13, 0x14, 0x1e, 0x1f].includes(r)) {
-      throw new ExecutionGap(
-        'vic-feature',
-        0xd000 + r,
-        'Light pen and sprite collision reads are not modelled.',
-      );
+    if (r === 0x13 || r === 0x14) {
+      throw new ExecutionGap('vic-feature', 0xd000 + r, 'Light pen reads are not modelled.');
+    }
+    if (r === 0x1e) {
+      const value = this.spriteCollision;
+      this.spriteCollision = 0;
+      return value;
+    }
+    if (r === 0x1f) {
+      const value = this.backgroundCollision;
+      this.backgroundCollision = 0;
+      return value;
     }
     if (r === 0x11) {
       return (this.registers[r]! & 127) | ((this.raster & 256) >>> 1);
@@ -70,7 +94,7 @@ export class VicII {
   write(register: number, value: number): void {
     const r = register & 63;
     value &= 255;
-    if (r >= 0x2f) {
+    if (r >= 0x2f || r === 0x1e || r === 0x1f) {
       return;
     }
     if (r === 0x11) {

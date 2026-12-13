@@ -4,6 +4,8 @@ import { Diagnostic, sha256 } from '../core.js';
 import { readBounded } from '../files.js';
 import { gameSources } from '../game-library.js';
 import { D64Image, d64Reader } from '../media/d64.js';
+import { tryReadC64Cartridge } from '../media/c64-cart.js';
+import { tryReadTapImage } from '../media/tap.js';
 import { basicSys } from '../media/basic.js';
 import { n64ByteOrder, readN64Rom } from '../media/n64.js';
 import { tryReadSnesRom } from '../media/snes.js';
@@ -22,6 +24,8 @@ export interface Identification {
   sha256: string;
   format:
     | 'd64'
+    | 'c64-cartridge'
+    | 'c64-tap'
     | 'ines'
     | 'snes-cartridge'
     | 'n64-cartridge'
@@ -133,6 +137,34 @@ export function identifyBytes(
     }
     result.format = 'ines';
     result.systems = ['nes'];
+  } else if (tryReadC64Cartridge(bytes)) {
+    const cart = tryReadC64Cartridge(bytes)!;
+    result.format = 'c64-cartridge';
+    result.systems = ['c64'];
+    result.details = {
+      container: cart.format,
+      name: cart.name,
+      exrom: cart.exrom,
+      game: cart.game,
+      romBytes: cart.romL.length + (cart.romH?.length ?? 0),
+      coldStart: cart.coldStart,
+      warmStart: cart.warmStart,
+    };
+    result.evidence.push(
+      `Valid C64 ${cart.romH ? '16 KiB' : '8 KiB'} cartridge (${cart.format}) with CBM80 cold-start vector $${cart.coldStart.toString(16).toUpperCase().padStart(4, '0')}.`,
+    );
+  } else if (tryReadTapImage(bytes)) {
+    const tap = tryReadTapImage(bytes)!;
+    result.format = 'c64-tap';
+    result.systems = ['c64'];
+    result.details = {
+      version: tap.version,
+      pulses: tap.pulses.length,
+      totalCycles: tap.totalCycles,
+    };
+    result.evidence.push(
+      `Valid C64 TAP v${tap.version} cassette image (${tap.pulses.length.toLocaleString('en-US')} pulses).`,
+    );
   } else if (d64Reader.probe(bytes)) {
     const disk = new D64Image(bytes);
     result.format = 'd64';

@@ -12,6 +12,7 @@ import { decode, listing } from '../../../../transpiler/mos6502.js';
 import { liftObservedShapes } from '../../../../transpiler/static.js';
 import { importStaticProgram } from '../../../../transpiler/program.js';
 import { C64SystemBus } from '../../../../systems/c64/system.js';
+import { seedPostBasicWorkspace } from '../../../../systems/c64/recipe.js';
 import { C64RasterDisplay } from '../../../../systems/c64/raster.js';
 import { captureC64 } from '../../../../systems/c64/snapshot.js';
 import { NebulusStartup } from '../code/startup.js';
@@ -143,18 +144,7 @@ export async function bootNebulus(options: StartupOptions & { workspaceFill?: nu
     machine.guard(machine.pc, recipe.launch.expectedBytes);
     // Explicit post-LOAD preconditions. FD50-style workspace clearing is a
     // launch fixture; later BASIC activity is not claimed to be reproduced.
-    bus.seed(0xae, load.end & 255);
-    bus.seed(0xaf, load.end >>> 8);
-    bus.seed(0x330, 0xa5);
-    bus.seed(0x331, 0xf4); // Stock LOAD vector, before the release saves it.
-    for (const [start, end] of [
-      [2, 0x102],
-      [0x200, 0x400],
-    ]) {
-      for (let address = start!; address < end!; address++) {
-        bus.seed(address, fill);
-      }
-    }
+    seedPostBasicWorkspace(bus, load.end, fill);
     const title = new NebulusStartup(bus, files);
     let display: C64RasterDisplay | undefined,
       polls = 0;

@@ -1,19 +1,20 @@
 import { LemmingsPlayer } from '../player.js';
-import type { BrowserTitle } from '../../../../web/shell-types.js';
 import {
   c64ControlsFromBrowser,
+  c64KeyboardMap,
   replayC64Controls,
   type RecordedControls,
 } from '../../../../systems/c64/input.js';
 import type { C64Checkpoint } from '../../../../systems/c64/snapshot.js';
-export const lemmings: BrowserTitle = {
+import { c64BrowserTitle } from '../../../../systems/c64/title.js';
+
+const lemmingsKeys = c64KeyboardMap('Digit8', 'Delete', 'Backspace');
+
+export const lemmings = c64BrowserTitle({
   id: 'lemmings',
   title: 'Just dig!',
   eyebrow: 'LEMMINGS / LEVEL 01',
   edition: 'FIRST LEVEL TRIAL',
-  display: { width: 320, height: 200, frameSeconds: 19656 / 985248 },
-  audioSupported: true,
-  audioDescription: 'Approximate SID sound',
   goal: 'GET THEM HOME',
   heading: 'A little digging goes a long way.',
   description:
@@ -55,10 +56,10 @@ export const lemmings: BrowserTitle = {
     { text: 'Named digger routines', href: './learn/digger.ts' },
     { text: 'Digger walkthrough', href: './learn/LEMMINGS-DIGGER.md' },
   ],
-  create(checkpoint, step, input, recording) {
+  createPlayer(checkpoint, step, input, recording) {
     const controlsAt = recording
       ? replayC64Controls(recording as RecordedControls[])
-      : (frame: number) => c64ControlsFromBrowser(input(frame));
+      : (frame: number) => c64ControlsFromBrowser(input(frame), lemmingsKeys);
     const player = new LemmingsPlayer(checkpoint as C64Checkpoint, step, (frame) => {
       const controls = controlsAt(frame);
       return {
@@ -102,5 +103,6 @@ export const lemmings: BrowserTitle = {
       selected: (action) => action === 'digger' && player.bus.bytes[0x5c0] === 7,
     };
   },
-};
+});
+
 export { lemmings as title };

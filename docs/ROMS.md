@@ -1,16 +1,24 @@
 # Original game media
 
-| Game                              | Local directory      | Required input                                 | Recipe                                          |
-| --------------------------------- | -------------------- | ---------------------------------------------- | ----------------------------------------------- |
-| Lemmings, Alpha Flight            | `roms/c64/lemmings/` | `LEMMING0.D64`, `LEMMING1.D64`, `LEMMING2.D64` | [recipe](../src/games/c64/lemmings/recipe.json) |
-| Nebulus / Tower Toppler, NFI US   | `roms/c64/nebulus/`  | `TOWERTOP.D64`                                 | [recipe](../src/games/c64/nebulus/recipe.json)  |
-| Elite                             | `roms/c64/elite/`    | `ELITE-E.D64`                                  | [recipe](../src/games/c64/elite/recipe.json)    |
-| Super Mario Bros.                 | `roms/nes/smb/`      | `pal-sm-0 prg`, `hvc-sm-0 chr`                 | [recipe](../src/games/nes/smb/recipe.json)      |
-| Tetris                            | `roms/nes/testris/`  | `pal-ei-0 prg`, `nes-ei-0 chr`                 | [recipe](../src/games/nes/tetris/recipe.json)   |
-| Super Mario World, Europe rev 1   | `roms/snes/smw/`     | `spal-mw-1.u1`                                 | [recipe](../src/games/snes/smw/recipe.json)     |
-| Super Mario 64, Europe revision 0 | `roms/n64/sm64/`     | `nus-nsmp-0.u1`                                | [recipe](../src/games/n64/sm64/recipe.json)     |
-| Donkey Kong 64, USA revision 0    | `roms/n64/dk64/`     | `nus-ndoe-0.u1`                                | [recipe](../src/games/n64/dk64/recipe.json)     |
-| Quake 64, USA revision 0          | `roms/n64/quake64/`  | `nus-nqke-0.u1`                                | [recipe](../src/games/n64/quake64/recipe.json)  |
+| Game                              | Local directory         | Required input                                 | Recipe                                             |
+| --------------------------------- | ----------------------- | ---------------------------------------------- | -------------------------------------------------- |
+| Lemmings, Alpha Flight            | `roms/c64/lemmings/`    | `LEMMING0.D64`, `LEMMING1.D64`, `LEMMING2.D64` | [recipe](../src/games/c64/lemmings/recipe.json)    |
+| Nebulus / Tower Toppler, NFI US   | `roms/c64/nebulus/`     | `TOWERTOP.D64`                                 | [recipe](../src/games/c64/nebulus/recipe.json)     |
+| Elite                             | `roms/c64/elite/`       | `ELITE-E.D64`                                  | [recipe](../src/games/c64/elite/recipe.json)       |
+| BC's Quest for Tires              | `roms/c64/bcquest/`     | `bcquest.80`                                   | [recipe](../src/games/c64/bcquest/recipe.json)     |
+| Jumpman Junior                    | `roms/c64/jmpmanjr/`    | `jmpmanjr.80`                                  | [recipe](../src/games/c64/jmpmanjr/recipe.json)    |
+| Uridium                           | `roms/c64/uridium/`     | `Uridium.tap`                                  | [recipe](../src/games/c64/uridium/recipe.json)     |
+| Impossible Mission                | `roms/c64/impmiss/`     | `Impossible_Mission.tap`                       | [recipe](../src/games/c64/impmiss/recipe.json)     |
+| Beach-Head                        | `roms/c64/beachhead/`   | `Beach-Head.tap`                               | [recipe](../src/games/c64/beachhead/recipe.json)   |
+| The Goonies                       | `roms/c64/goonies/`     | `Goonies.tap`                                  | [recipe](../src/games/c64/goonies/recipe.json)     |
+| Boulder Dash                      | `roms/c64/boulderdash/` | `Pack_of_Aces_Side_A.tap`                      | [recipe](../src/games/c64/boulderdash/recipe.json) |
+| California Games                  | `roms/c64/caligame/`    | `California_Games_Side_1.tap`                  | [recipe](../src/games/c64/caligame/recipe.json)    |
+| Super Mario Bros.                 | `roms/nes/smb/`         | `pal-sm-0 prg`, `hvc-sm-0 chr`                 | [recipe](../src/games/nes/smb/recipe.json)         |
+| Tetris                            | `roms/nes/testris/`     | `pal-ei-0 prg`, `nes-ei-0 chr`                 | [recipe](../src/games/nes/tetris/recipe.json)      |
+| Super Mario World, Europe rev 1   | `roms/snes/smw/`        | `spal-mw-1.u1`                                 | [recipe](../src/games/snes/smw/recipe.json)        |
+| Super Mario 64, Europe revision 0 | `roms/n64/sm64/`        | `nus-nsmp-0.u1`                                | [recipe](../src/games/n64/sm64/recipe.json)        |
+| Donkey Kong 64, USA revision 0    | `roms/n64/dk64/`        | `nus-ndoe-0.u1`                                | [recipe](../src/games/n64/dk64/recipe.json)        |
+| Quake 64, USA revision 0          | `roms/n64/quake64/`     | `nus-nqke-0.u1`                                | [recipe](../src/games/n64/quake64/recipe.json)     |
 
 The supplied `testris` directory spelling is retained. Raw PRG and CHR chips have no cartridge header; their recipe explicitly declares board wiring and timing. A different release stops a pinned build even if renamed. Retain supplied release notes as evidence.
 
@@ -39,6 +47,9 @@ Some boots depend on bytes the console itself supplies, not the cartridge. They 
 | Input             | Local path                           | Needed by                                                                                                                              | Pinned in                                                 |
 | ----------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | N64 PIF boot IMEM | `roms/n64/console/pif-boot-imem.bin` | CIC-6105 IPL3 (DK64), which decrypts an RSP routine with them. 32 bytes: the eight big-endian words the PIF boot ROM leaves in SP IMEM | [`console-media.ts`](../src/systems/n64/console-media.ts) |
+| C64 Character ROM | `roms/c64/console/chargen.rom`       | C64 cartridge and TAP studies that display stock character glyphs (`901225-01`, 4 KiB)                                                 | [`console-media.ts`](../src/systems/c64/console-media.ts) |
+| C64 BASIC V2 ROM  | `roms/c64/console/basic.rom`         | C64 cartridge and TAP cold boots (`901226-01`, 8 KiB)                                                                                  | [`console-media.ts`](../src/systems/c64/console-media.ts) |
+| C64 KERNAL Rev 3  | `roms/c64/console/kernal.rom`        | C64 cartridge `CBM80` and TAP cassette cold boots (`901227-03`, 8 KiB)                                                                 | [`console-media.ts`](../src/systems/c64/console-media.ts) |
 
 Without it, running a 6105 IPL3 stops with `N64_BOOT_IMEM`, and tests that need it skip that part.
 

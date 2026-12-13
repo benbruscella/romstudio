@@ -1,23 +1,14 @@
-import type { BrowserTitle } from '../../../../web/shell-types.js';
-import { ElitePlayer } from '../player.js';
-import {
-  c64ControlsFromBrowser,
-  replayC64Controls,
-  type RecordedControls,
-} from '../../../../systems/c64/input.js';
-import type { C64Checkpoint } from '../../../../systems/c64/snapshot.js';
+import { c64BrowserTitle } from '../../../../systems/c64/title.js';
+import { c64KeyboardMap } from '../../../../systems/c64/input.js';
 
 const keyPulse = Array.from({ length: 24 }, (_, index) => index + 1);
-export const title: BrowserTitle = {
+
+export const title = c64BrowserTitle({
   id: 'elite',
   title: 'Elite',
   eyebrow: 'C64 / ELITE',
   edition: 'COMMANDER JAMESON STUDY',
-  display: { width: 320, height: 200, frameSeconds: 19656 / 985248 },
   minimumInputPolls: 24,
-  audioSupported: true,
-  audioDescription: 'Approximate SID sound',
-  stats: [],
   goal: 'LEAVE LAVE',
   heading: 'From a binary to a galaxy.',
   description:
@@ -39,46 +30,7 @@ export const title: BrowserTitle = {
   example:
     'The original new-commander, title, launch and bounded flight controls. It is not a completed trading or combat run.',
   learn: [{ text: 'Elite study', href: './learn/README.md' }],
-  create(checkpoint, step, input, recording) {
-    const replay = recording ? replayC64Controls(recording as RecordedControls[]) : undefined;
-    const player = new ElitePlayer(checkpoint as C64Checkpoint, step, (frame) => {
-      if (replay) {
-        return replay(frame);
-      }
-      const controls = input(frame),
-        pins = c64ControlsFromBrowser(controls),
-        keys = new Set<number>(pins.keys);
-      for (const [code, key] of [
-        ['KeyN', 39],
-        ['Space', 60],
-        ['F1', 4],
-        ['F3', 5],
-        ['F5', 6],
-        ['F7', 3],
-      ] as const) {
-        if (controls.pressed.includes(code)) {
-          keys.add(key);
-        }
-      }
-      return { joystick: pins.joystick, keys: [...keys].sort((a, b) => a - b) };
-    });
-    return {
-      get controlFrames() {
-        return player.controlFrames;
-      },
-      get gap() {
-        return player.gap;
-      },
-      get result() {
-        return undefined;
-      },
-      display: player.display,
-      advanceFrame: () => player.advanceFrame(),
-      desk: player,
-      enableAudio: (rate) => player.enableAudio(rate),
-      takeAudio: () => player.takeAudio(),
-      stats: () => ({}),
-      selected: () => false,
-    };
-  },
-};
+  controlAddress: 0xa90d,
+  joystickPort: 2,
+  keyMap: c64KeyboardMap('KeyN', 'Space', 'F1', 'F3', 'F5', 'F7'),
+});

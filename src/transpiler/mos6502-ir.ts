@@ -121,6 +121,7 @@ const READ_MODIFY_WRITE_OR_STORE = new Set([
   'STY',
   'INC',
   'DEC',
+  'DCP',
   'ASL',
   'LSR',
   'ROL',
@@ -345,6 +346,15 @@ function lowerOperation(
         },
       );
       return;
+    case 'DCP':
+      line(
+        declare('old', read(address)),
+        { kind: 'write', address, value: local('old') },
+        declare('value', binary('&', binary('-', local('old'), number(1)), number(255))),
+        { kind: 'write', address, value: local('value') },
+        { kind: 'compare', register: 'a', value: local('value') },
+      );
+      return;
     case 'AND':
       return setNz('a', binary('&', register('a'), value));
     case 'ORA':
@@ -497,6 +507,8 @@ function lowerOperation(
             },
           ],
         });
+        line({ kind: 'discard', value: read(address) });
+      } else if (i.mode === 'zp' || i.mode === 'zpx' || i.mode === 'abs') {
         line({ kind: 'discard', value: read(address) });
       }
       return;

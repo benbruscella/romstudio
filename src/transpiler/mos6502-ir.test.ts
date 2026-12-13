@@ -5,19 +5,19 @@ import { decode, NMOS_EXTENSIONS, OPCODES, type Instruction } from './mos6502.js
 import { lowerInstruction, type Expression, type Statement } from './mos6502-ir.js';
 import { lift } from './lift.js';
 
-const extensions = [...NMOS_EXTENSIONS.keys()];
+const legacyExtensions = [0x1c, 0x3c, 0x5c, 0x7c, 0xdc, 0xfc];
 
 function instruction(bytes: number[], address = 0x8000): Instruction {
   const memory = new Uint8Array(65536);
   bytes.forEach((byte, offset) => (memory[(address + offset) & 0xffff] = byte));
-  return decode(memory, address, { undocumentedOpcodes: extensions });
+  return decode(memory, address, { undocumentedOpcodes: [...NMOS_EXTENSIONS.keys()] });
 }
 
 /** Every opcode, at page and address-space edges, with sign/page operand edges,
  * in both operand modes. */
 function emittedCorpus(): string {
   const parts: string[] = [];
-  for (const opcode of [...OPCODES.keys(), ...extensions]) {
+  for (const opcode of [...OPCODES.keys(), ...legacyExtensions]) {
     for (const address of [0x0000, 0x80fd, 0xc0ff, 0xfffe]) {
       for (const operand of [
         [0x00, 0x00],

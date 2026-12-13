@@ -6,6 +6,7 @@ export interface VideoSnapshot {
   colour: Uint8Array;
   registers: Uint8Array;
   bank: number;
+  chargen?: Uint8Array;
 }
 export interface SpriteLine {
   index: number;
@@ -25,6 +26,7 @@ export interface RenderRegion {
   foreground: Uint8Array;
   spriteLines?: readonly SpriteLine[];
   characterLine?: CharacterLine;
+  collisions?: { sprite: number; background: number };
 }
 // Preview colours, not a claim of analogue PAL colour or CRT reproduction.
 const PALETTE = [
@@ -112,13 +114,18 @@ export function renderC64(video: VideoSnapshot, region?: RenderRegion): Uint8Arr
           (address & 0x3fff) >= 0x1000 &&
           (address & 0x3fff) < 0x2000
         ) {
-          throw new ExecutionGap(
-            'character-rom',
-            address,
-            'Character ROM is required for this display; no replacement font is substituted.',
-          );
+          if (video.chargen) {
+            bits = video.chargen[address & 0x0fff]!;
+          } else {
+            throw new ExecutionGap(
+              'character-rom',
+              address,
+              'Character ROM is required for this display; no replacement font is substituted.',
+            );
+          }
+        } else {
+          bits = read(address);
         }
-        bits = read(address);
       }
       const widePixels = multicolour && (bitmap || !!(cellColour & 8));
       const pattern = widePixels
@@ -146,9 +153,11 @@ export function renderC64(video: VideoSnapshot, region?: RenderRegion): Uint8Arr
     }
   }
 
-  // Lower sprite numbers win overlaps. Sprite/background collision latches and
-  // multiplexing across raster lines are intentionally outside this snapshot.
-  const spriteOccupied = new Uint8Array(320 * (end - start));
+  // Lower sprite numbers win overlaps. Track occupied sprite bitmask per pixel
+  // so sprite-sprite ($D01E) and sprite-background ($D01F) collisions are exact.
+  const spriteMask = new Uint8Array(320 * (end - start));
+  let spriteCol = 0;
+  let bgCol = 0;
   for (let sprite = 0; sprite < 8; sprite++) {
     const mask = 1 << sprite;
     const latched = region?.spriteLines?.find((line) => line.index === sprite);
@@ -178,12 +187,23 @@ export function renderC64(video: VideoSnapshot, region?: RenderRegion): Uint8Arr
           : read(pointer + sy * 3 + Math.floor(sx / 8));
         const pattern =
           r[0x1c]! & mask ? (bits >>> (6 - (sx & 6))) & 3 : (bits >>> (7 - (sx & 7))) & 1;
-        const occupied = (y - start) * 320 + x;
-        if (!pattern || spriteOccupied[occupied]) {
+        if (!pattern) {
           continue;
         }
-        spriteOccupied[occupied] = 1;
-        if (r[0x1b]! & mask && foreground[y * 320 + x]) {
+        const occupied = (y - start) * 320 + x;
+        const prior = spriteMask[occupied]!;
+        if (prior) {
+          spriteCol |= prior | mask;
+        }
+        spriteMask[occupied] = prior | mask;
+        const fg = foreground[y * 320 + x]!;
+        if (fg) {
+          bgCol |= mask;
+        }
+        if (prior) {
+          continue;
+        }
+        if (r[0x1b]! & mask && fg) {
           continue;
         }
         const ink =
@@ -193,6 +213,10 @@ export function renderC64(video: VideoSnapshot, region?: RenderRegion): Uint8Arr
         put(x, y, ink);
       }
     }
+  }
+  if (region?.collisions) {
+    region.collisions.sprite |= spriteCol;
+    region.collisions.background |= bgCol;
   }
   return pixels;
 }

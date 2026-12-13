@@ -1,13 +1,16 @@
 import { FrameClock, type RecoveryGap } from '../../runtime/frame.js';
 import { type Machine } from '../../runtime/mos6502.js';
 import type { DeskPixelInfo } from '../../web/desk/types.js';
+import { C64_DISPLAY_HEIGHT, C64_DISPLAY_WIDTH, C64_PAL_FRAME_CYCLES } from './hardware.js';
 import { captureC64, restoreC64, type C64Checkpoint } from './snapshot.js';
 import { C64RasterDisplay } from './raster.js';
 import type { C64SystemBus } from './system.js';
 import { SidAudio } from './sid-audio.js';
 
 export interface C64PlayerHooks<Input, Result> {
-  controlAddress: number;
+  /** Observed PC where controls are sampled. When omitted, controls are sampled
+   * once per video frame boundary (after frame 0 starts and each completed frame). */
+  controlAddress?: number;
   logicAddress?: number;
   applyInput(bus: C64SystemBus, input: Input): void;
   result?(machine: Machine): Result | undefined;
@@ -28,6 +31,7 @@ export class C64Player<Input, Result = never> {
   gap: RecoveryGap | undefined;
   readonly clock: FrameClock;
   private current: string | undefined;
+  private lastControlDisplayFrame = -1;
   private sound: SidAudio | undefined;
   constructor(
     checkpoint: C64Checkpoint,
@@ -52,19 +56,27 @@ export class C64Player<Input, Result = never> {
       return current - cycle;
     };
   }
+  private sampleInput(): void {
+    const next = this.input(++this.controlFrames, this),
+      serialized = JSON.stringify(next);
+    if (serialized !== this.current) {
+      this.inputs.push({ frame: this.controlFrames, ...next });
+    }
+    this.current = serialized;
+    this.hooks.applyInput(this.bus, next);
+  }
   boundary(): boolean {
     const s = this.machine;
     if (s.pc === this.hooks.logicAddress) {
       this.logicTicks++;
     }
-    if (s.pc === this.hooks.controlAddress) {
-      const next = this.input(++this.controlFrames, this),
-        serialized = JSON.stringify(next);
-      if (serialized !== this.current) {
-        this.inputs.push({ frame: this.controlFrames, ...next });
+    if (this.hooks.controlAddress !== undefined) {
+      if (s.pc === this.hooks.controlAddress) {
+        this.sampleInput();
       }
-      this.current = serialized;
-      this.hooks.applyInput(this.bus, next);
+    } else if (this.display.frames > this.lastControlDisplayFrame) {
+      this.lastControlDisplayFrame = this.display.frames;
+      this.sampleInput();
     }
     this.bus.advanceTo(s.cycles);
     this.display.capture(this.bus);
@@ -92,7 +104,12 @@ export class C64Player<Input, Result = never> {
   /** ROM Desk: continue the current frame, pausing before the boundary
    * service or instruction for which `stop` returns true. */
   runFrame(stop?: (machine: Machine) => boolean): boolean {
-    return this.clock.advance(this, 63 * 312, () => this.hooks.result?.(this.machine), stop);
+    return this.clock.advance(
+      this,
+      C64_PAL_FRAME_CYCLES,
+      () => this.hooks.result?.(this.machine),
+      stop,
+    );
   }
   /** Side-effect-free CPU read; device registers are not read. */
   peek(address: number): number | undefined {
@@ -125,6 +142,7 @@ export class C64Player<Input, Result = never> {
       display: this.display.snapshot(),
       clock: this.clock.snapshot(),
       controlFrames: this.controlFrames,
+      lastControlDisplayFrame: this.lastControlDisplayFrame,
       logicTicks: this.logicTicks,
       outcome: this.outcome,
       gap: this.gap ? { ...this.gap } : undefined,
@@ -141,6 +159,8 @@ export class C64Player<Input, Result = never> {
       rasterCompare: cp.vic.rasterCompare,
       irqFlags: cp.vic.irqFlags,
       irqMask: cp.vic.irqMask,
+      spriteCollision: cp.vic.spriteCollision ?? 0,
+      backgroundCollision: cp.vic.backgroundCollision ?? 0,
     });
     this.bus.vic.registers.set(cp.vic.registers);
     for (const [cia, data] of [
@@ -167,18 +187,32 @@ export class C64Player<Input, Result = never> {
     this.bus.sidWriteCount = cp.sidWriteCount;
     this.bus.irqEntries = cp.irqEntries;
     this.bus.defaultIrqCalls = cp.defaultIrqCalls;
+    this.bus.nmiLine = Boolean(cp.nmiLine);
+    if (cp.voice3) {
+      Object.assign(this.bus.voice3, cp.voice3);
+    } else {
+      Object.assign(this.bus.voice3, {
+        phase: 0,
+        noise: 0x7fffff,
+        envelope: 0,
+        stage: 'attack',
+        gate: false,
+        cycle: 0,
+      });
+    }
     this.bus.epoch = state.epoch;
     this.display.restore(state.display);
     this.clock.restore(state.clock);
     this.controlFrames = state.controlFrames;
+    this.lastControlDisplayFrame = state.lastControlDisplayFrame;
     this.logicTicks = state.logicTicks;
     this.outcome = state.outcome;
     this.gap = state.gap ? { ...state.gap } : undefined;
   }
   /** Click-a-Pixel Archaeology for C64 VIC-II (320×200 active area). */
   inspectPixel(x: number, y: number): DeskPixelInfo | undefined {
-    const width = 320;
-    const height = 200;
+    const width = C64_DISPLAY_WIDTH;
+    const height = C64_DISPLAY_HEIGHT;
     if (x < 0 || y < 0 || x >= width || y >= height) {
       return undefined;
     }
