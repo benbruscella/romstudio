@@ -139,6 +139,15 @@ export function n64CanonicalBytes(bytes: Uint8Array): Uint8Array | undefined {
   return canonical;
 }
 
+/** Return headerless canonical bytes for a 512-byte copier-headered SNES ROM
+ * (.smc), or undefined if not copier-headered. */
+export function snesCanonicalBytes(bytes: Uint8Array): Uint8Array | undefined {
+  if (bytes.length < 0x8200 || bytes.length % 1024 !== 512) {
+    return undefined;
+  }
+  return snesName(bytes) !== undefined ? bytes.subarray(512) : undefined;
+}
+
 export function identifyMedia(
   file: string,
   bytes: Uint8Array,

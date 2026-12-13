@@ -2,7 +2,13 @@ import type { CatalogGame } from '../../build/site.js';
 import type { LearningMaterial } from '../../build/learn.js';
 import { codeExplorer, structuredRoutines } from './code.js';
 import { historyRouter, libraryRoute } from './router.js';
-import { identifyMedia, n64CanonicalBytes, sha256Hex, type KnownMedia } from './identify.js';
+import {
+  identifyMedia,
+  n64CanonicalBytes,
+  snesCanonicalBytes,
+  sha256Hex,
+  type KnownMedia,
+} from './identify.js';
 
 interface System {
   id: string;
@@ -62,14 +68,16 @@ const playLabel = (game: CatalogGame): string => (game.experimental ? 'Try study
 
 const systemShort: Record<string, string> = {
   n64: 'N64',
+  snes: 'SNES',
   nes: 'NES',
   c64: 'C64',
 };
 
 const systemOrder: Record<string, number> = {
   n64: 0,
-  nes: 1,
-  c64: 2,
+  snes: 1,
+  nes: 2,
+  c64: 3,
 };
 
 function showCurrentChapter(): void {
@@ -471,7 +479,7 @@ try {
       element('span', 'Select ROM or disk images', 'dropzone-title'),
       element(
         'span',
-        'Supports .z64, .v64, .n64, .nes, .d64, or raw PRG/CHR chips · Max 64 MiB',
+        'Supports .z64, .v64, .n64, .sfc, .smc, .nes, .d64, or raw ROM chips · Max 64 MiB',
         'dropzone-sub',
       ),
     );
@@ -492,7 +500,7 @@ try {
         }
         item.textContent = `${file.name}: hashing…`;
         const bytes = new Uint8Array(await file.arrayBuffer());
-        const canonical = n64CanonicalBytes(bytes);
+        const canonical = n64CanonicalBytes(bytes) ?? snesCanonicalBytes(bytes);
         const result = identifyMedia(
           file.name,
           bytes,

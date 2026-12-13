@@ -28,12 +28,12 @@ roms --help
 ```sh
 roms identify game.d64
 roms identify game.nes
-roms identify roms/nes
+roms identify roms/snes/smw
 roms identify roms/n64/sm64
 roms identify roms --json
 ```
 
-The report includes byte length, SHA-256, format, system evidence and exact matches to pinned game recipes. D64 directories include their files; iNES headers include board and chip information. N64 reports include cartridge title/code/revision, byte order, entry point and a separate normalized hash; the input file remains unchanged. PRGs expose their load address and an optional supported BASIC SYS target.
+The report includes byte length, SHA-256, format, system evidence and exact matches to pinned game recipes. D64 directories include their files; iNES headers include board and chip information; SNES reports read LoROM/HiROM internal headers, region, SRAM size and copier-stripped canonical hashes; N64 reports include cartridge title/code/revision, byte order, entry point and a separate canonical big-endian hash; the input file remains unchanged. PRGs expose their load address and an optional supported BASIC SYS target.
 
 A raw binary has no universal system identifier. A known PRG/CHR hash can identify an installed NES chip even if its filename changes. An unknown binary stays unknown. Identification never executes the input, modifies it, or promises that the game is playable. `--json` produces structured reports for scripts. `inspect` is retained as an alias for `identify`.
 
@@ -79,18 +79,19 @@ These generic assembly commands currently handle the 6502 PRG workflow. N64 MIPS
 
 These are development tools, not steps needed to play:
 
-| Command                                   | Purpose                                                                                                                                      |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `roms trial` / `roms verify`              | Check the synthetic Lemmings bootstrap fixture                                                                                               |
-| `roms recover`                            | Follow the self-modifying unpacker to a bounded checkpoint                                                                                   |
-| `roms boot --title nebulus`               | Execute original startup and verify the menu                                                                                                 |
-| `roms boot --title sm64`                  | Verify CPU startup, then the first original RSP audio task and named mixer                                                                   |
-| `roms boot --title sm64 --until graphics` | Continue original startup, capture its first graphics task and verify static RSP replay plus RDP buffer clears; takes several minutes        |
-| `roms boot --title sm64 --until textures` | Verify first clear task and the later vertex/texture prefix, checking all 1,024 texels; stops before the first unrendered triangle           |
-| `roms boot --title sm64 --until frame`    | Complete the first textured task, compare static replay and color/depth output, and write `first-frame.png`; browser play remains unfinished |
-| `roms level --number 2`                   | Capture the second Lemmings level's data and first spawn                                                                                     |
-| `roms dig`                                | Verify a complete original digger action against its named interpretation                                                                    |
-| `roms play --title nebulus`               | Serve one verified game package directly                                                                                                     |
+| Command                                   | Purpose                                                                                                                                       |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `roms trial` / `roms verify`              | Check the synthetic Lemmings bootstrap fixture                                                                                                |
+| `roms recover`                            | Follow the self-modifying unpacker to a bounded checkpoint                                                                                    |
+| `roms boot --title nebulus`               | Execute original startup and verify the menu                                                                                                  |
+| `roms boot --title sm64`                  | Verify CPU startup, then the first original RSP audio task and named mixer                                                                    |
+| `roms boot --title sm64 --until graphics` | Continue original startup, capture its first graphics task and verify static RSP replay plus RDP buffer clears; takes several minutes         |
+| `roms boot --title sm64 --until textures` | Verify first clear task and the later vertex/texture prefix, checking all 1,024 texels; stops before the first unrendered triangle            |
+| `roms boot --title sm64 --until frame`    | Complete the first textured task, compare static replay and color/depth output, and write `first-frame.png`; browser play remains unfinished  |
+| `roms level --number 2`                   | Capture the second Lemmings level's data and first spawn                                                                                      |
+| `roms dig`                                | Verify a complete original digger action against its named interpretation                                                                     |
+| `roms play --title nebulus`               | Serve one verified game package directly                                                                                                      |
+| `roms check-play-tier n64/sm64`           | Compare Play-tier HLE vs exact Reference-tier execution on a built N64 package (pixel diff, PCM parity, and zero unrecognized-task fallbacks) |
 
 Recovery accepts `--media <directory>`, `--recipe <json>` and `--out <directory>`. Full details belong in each [game's documentation](../src/games/). These commands retain explicit fixtures and bounded coverage; they are not a claim of full machine parity.
 
