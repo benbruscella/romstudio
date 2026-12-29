@@ -33,7 +33,18 @@ const packaged = async (key: string) => {
   }
 };
 
-for (const key of ['nes/smb', 'nes/tetris', 'c64/lemmings', 'c64/nebulus', 'c64/elite']) {
+for (const key of [
+  'nes/smb',
+  'nes/tetris',
+  'c64/lemmings',
+  'c64/nebulus',
+  'c64/elite',
+  'c64/bcquest',
+  'c64/jmpmanjr',
+  'c64/uridium',
+  'c64/beachhead',
+  'c64/boulderdash',
+]) {
   test(`${key}: Desk instruction stepping matches ordinary frames`, async (context) => {
     const directory = await packaged(key);
     if (!directory) {

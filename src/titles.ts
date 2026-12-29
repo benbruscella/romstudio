@@ -216,12 +216,18 @@ export const titles = {
 } as const;
 export type TitleId = keyof typeof titles;
 
-/** The agreed v0.1 release includes these six playable targets. A recipe or a
- * successful identification alone cannot satisfy the release requirement. */
+/** The agreed v0.1.0 release includes these 14 release-ready playable targets
+ * across C64, NES, SNES and N64. A recipe or a successful identification alone
+ * cannot satisfy the release requirement. */
 export const requiredReleaseGames = [
   'c64/lemmings',
   'c64/nebulus',
   'c64/elite',
+  'c64/bcquest',
+  'c64/jmpmanjr',
+  'c64/uridium',
+  'c64/beachhead',
+  'c64/boulderdash',
   'nes/smb',
   'nes/tetris',
   'snes/smw',
