@@ -1,4 +1,5 @@
 import type { SourceObservation } from '../contracts.js';
+import type { SnesMapping } from '../media/snes.js';
 import type { Wdc65816Machine } from '../runtime/wdc65816.js';
 import {
   decodeWdc65816,
@@ -53,15 +54,25 @@ export class SnesRecovery {
   includeStaticReachable(
     readByte: (address: number) => number,
     extraSeeds: readonly { address: number; m8: boolean; x8: boolean }[] = [],
+    mapping: SnesMapping = 'lorom',
   ): void {
     const queue: { address: number; m8: boolean; x8: boolean }[] = [];
     const visited = new Set<string>();
+    const isRomAddress = (bank: number, off: number): boolean => {
+      if (bank === 0x7e || bank === 0x7f) {
+        return false;
+      }
+      if (mapping === 'hirom') {
+        const low = bank & 0x7f;
+        return low >= 0x40 || off >= 0x8000;
+      }
+      return off >= 0x8000;
+    };
     const enqueue = (address: number, m8: boolean, x8: boolean) => {
       const a = address & 0xffffff;
       const bank = a >>> 16;
       const off = a & 0xffff;
-      // Only statically walk ROM space (LoROM $00-$7D:$8000-$FFFF and $80-$FF:$8000-$FFFF).
-      if (off < 0x8000 || bank === 0x7e || bank === 0x7f) {
+      if (!isRomAddress(bank, off)) {
         return;
       }
       const mx = (m8 ? 2 : 0) | (x8 ? 1 : 0);
@@ -165,13 +176,24 @@ export class SnesRecovery {
   }
 
   /** Conservative coverage envelope: statically lowers every byte offset in the
-   * declared LoROM code banks so indirect jump tables (e.g. SMW game modes and
-   * sprite AI tables) never hit uncompiled instructions. Unvisited offsets are
-   * kept separate from observed execution in Learn. */
-  includeLoRomCodeBanks(readByte: (address: number) => number, banks: readonly number[]): void {
-    for (const bank of banks) {
-      const base = (bank & 0xff) << 16;
-      for (let off = 0x8000; off <= 0xffff; off++) {
+   * declared ROM code banks so indirect jump tables (e.g. game modes and entity
+   * AI tables) never hit uncompiled instructions. For LoROM and HiROM mirror
+   * banks ($00-$3F, $80-$BF) this covers $8000-$FFFF; for HiROM full banks
+   * ($40-$7D, $C0-$FF) it covers $0000-$FFFF. Unvisited offsets remain separate
+   * from observed execution in Learn. */
+  includeCodeBanks(
+    readByte: (address: number) => number,
+    banks: readonly number[],
+    mapping: SnesMapping = 'lorom',
+  ): void {
+    for (const rawBank of banks) {
+      const bank = rawBank & 0xff;
+      if (bank === 0x7e || bank === 0x7f) {
+        continue;
+      }
+      const startOff = mapping === 'hirom' && (bank & 0x7f) >= 0x40 ? 0x0000 : 0x8000;
+      const base = bank << 16;
+      for (let off = startOff; off <= 0xffff; off++) {
         const addr = base | off;
         const opcode = readByte(addr) & 0xff;
         const key = `${addr}:${opcode}`;
@@ -180,6 +202,10 @@ export class SnesRecovery {
         }
       }
     }
+  }
+
+  includeLoRomCodeBanks(readByte: (address: number) => number, banks: readonly number[]): void {
+    this.includeCodeBanks(readByte, banks, 'lorom');
   }
 
   observedList(): SourceObservation[] {

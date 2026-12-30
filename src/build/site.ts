@@ -168,7 +168,7 @@ export async function buildSite(
           // shipping ~290 MiB of duplicate pages/*.ts files.
           const redundantTypeScriptPage =
             runtime &&
-            /^game-code\/(?:[a-z0-9-]+\/)?pages\/[0-9a-f]{4}(?:[0-9a-f]{4})?\.ts$/.test(relative) &&
+            /^game-code\/(?:[a-z0-9-]+\/)?pages\/[0-9a-f]{4,8}\.ts$/.test(relative) &&
             Object.hasOwn(manifest.files, relative.slice(0, -3) + '.js');
           if (!delivery.includes(relative) || redundantTypeScriptPage) {
             continue;

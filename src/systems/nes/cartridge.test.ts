@@ -52,3 +52,65 @@ test('MMC1 commits five serial bits, switches PRG/CHR and ignores consecutive RM
   c.writeCpu(0x8000, 128, 106);
   assert.equal(c.registers.shift, 16);
 });
+test('MMC3 switches 8 KiB PRG and 1/2 KiB CHR windows, mirroring, RAM protect and scanline IRQs', () => {
+  const prg = new Uint8Array(65536); // 8 x 8 KiB banks
+  for (let b = 0; b < 8; b++) {
+    prg.fill(0x10 + b, b * 8192, (b + 1) * 8192);
+  }
+  const chr = new Uint8Array(16384); // 16 x 1 KiB banks
+  for (let b = 0; b < 16; b++) {
+    chr.fill(0x40 + b, b * 1024, (b + 1) * 1024);
+  }
+  const c = new NesCartridge({ mapper: 4, mirroring: 'vertical', prg, chr });
+  // Default mode 0: $C000 = second-last (6), $E000 = last (7).
+  assert.equal(c.readCpu(0xc000), 0x16);
+  assert.equal(c.readCpu(0xe000), 0x17);
+  // Select R6 = 3 ($8000), R7 = 5 ($A000).
+  c.writeCpu(0x8000, 6, 0);
+  c.writeCpu(0x8001, 3, 1);
+  c.writeCpu(0x8000, 7, 2);
+  c.writeCpu(0x8001, 5, 3);
+  assert.equal(c.readCpu(0x8000), 0x13);
+  assert.equal(c.readCpu(0xa000), 0x15);
+  // Mode 1 swaps $8000 and $C000.
+  c.writeCpu(0x8000, 0x46, 4);
+  assert.equal(c.readCpu(0x8000), 0x16);
+  assert.equal(c.readCpu(0xc000), 0x13);
+  // CHR banks: R0=4 (2 KiB -> 4,5), R2=9 (1 KiB) with A12 inversion off then on.
+  c.writeCpu(0x8000, 0, 5);
+  c.writeCpu(0x8001, 5, 6); // odd masked to 4
+  c.writeCpu(0x8000, 2, 7);
+  c.writeCpu(0x8001, 9, 8);
+  assert.equal(c.readChr(0x0000), 0x44);
+  assert.equal(c.readChr(0x0400), 0x45);
+  assert.equal(c.readChr(0x1000), 0x49);
+  c.writeCpu(0x8000, 0x80, 9);
+  assert.equal(c.readChr(0x0000), 0x49);
+  assert.equal(c.readChr(0x1000), 0x44);
+  // Mirroring toggle ($A000) and PRG RAM write protect ($A001).
+  c.writeCpu(0xa000, 1, 10);
+  assert.deepEqual(
+    [0x2000, 0x2400, 0x2800, 0x2c00].map((a) => c.nametableOffset(a)),
+    [0, 0, 1024, 1024],
+  );
+  c.writeCpu(0x6000, 0xaa, 11);
+  assert.equal(c.readCpu(0x6000), 0xaa);
+  c.writeCpu(0xa001, 0xc0, 12); // enabled + write protected
+  c.writeCpu(0x6000, 0x55, 13);
+  assert.equal(c.readCpu(0x6000), 0xaa);
+  // Scanline IRQ latch=2, reload, enable -> fires after 3 clocks (reload 2, 1, 0).
+  c.writeCpu(0xc000, 2, 14);
+  c.writeCpu(0xc001, 0, 15);
+  c.writeCpu(0xe001, 0, 16);
+  c.clockIrq();
+  assert.equal(c.irq, false);
+  c.clockIrq();
+  assert.equal(c.irq, false);
+  c.clockIrq();
+  assert.equal(c.irq, true);
+  const snap = c.snapshot();
+  c.writeCpu(0xe000, 0, 17); // disable + ack
+  assert.equal(c.irq, false);
+  c.restore(snap);
+  assert.equal(c.irq, true);
+});

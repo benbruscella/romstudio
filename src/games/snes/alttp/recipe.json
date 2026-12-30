@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "alttp",
+  "title": "The Legend of Zelda: A Link to the Past",
+  "system": "snes",
+  "mediaDirectory": "roms/snes/alttp",
+  "media": [
+    {
+      "name": "legend of zelda, the - a link to the past (europe).sfc",
+      "sha256": "654183585e88abf965b19570c194f3d69ef209a7f2d32f71881eceaea6a3487e"
+    }
+  ],
+  "cartridge": {
+    "canonicalSha256": "654183585e88abf965b19570c194f3d69ef209a7f2d32f71881eceaea6a3487e",
+    "title": "THE LEGEND OF ZELDA",
+    "mapping": "lorom",
+    "region": "PAL",
+    "sramBytes": 8192
+  }
+}

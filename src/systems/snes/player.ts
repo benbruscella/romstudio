@@ -193,7 +193,8 @@ export class SnesPlayer {
       return 'PPU/APU/DMA registers';
     }
     const romOff = this.system.bus.romOffset(bank, off);
-    return `LoROM bank $${bank.toString(16).toUpperCase().padStart(2, '0')} · ROM offset $${romOff.toString(16).toUpperCase().padStart(5, '0')}`;
+    const label = this.system.bus.mapping === 'hirom' ? 'HiROM' : 'LoROM';
+    return `${label} bank $${bank.toString(16).toUpperCase().padStart(2, '0')} · ROM offset $${romOff.toString(16).toUpperCase().padStart(5, '0')}`;
   }
 
   enableAudio(sampleRate: number): void {

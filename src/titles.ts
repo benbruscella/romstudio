@@ -2,6 +2,7 @@ import { resolveGameKey } from './game-id.js';
 import { join } from 'node:path';
 import { gameBuildDirectory } from './paths.js';
 import { buildSmbWeb } from './games/nes/smb/recovery/build.js';
+import { buildSmb3Web } from './games/nes/smb3/recovery/build.js';
 import { buildTetrisWeb } from './games/nes/tetris/recovery/build.js';
 import { repositoryRoot } from './paths.js';
 import { bootElite } from './games/c64/elite/recovery/boot.js';
@@ -25,6 +26,8 @@ import { hasDk64Capture } from './games/n64/dk64/recovery/playback.js';
 import { buildQuake64Web, packageQuake64Web } from './games/n64/quake64/recovery/build.js';
 import { hasQuake64Capture } from './games/n64/quake64/recovery/playback.js';
 import { buildSmwWeb } from './games/snes/smw/recovery/build.js';
+import { buildAlttpWeb } from './games/snes/alttp/recovery/build.js';
+import { buildDkcWeb } from './games/snes/dkc/recovery/build.js';
 
 /** Node-side composition root. Per-title launch/recovery belongs in its recipe
  * and adapter; the CLI uses the same build/serve flow for either title. */
@@ -121,6 +124,16 @@ export const titles = {
     mediaDirectory: join(repositoryRoot, 'roms/nes/smb'),
     controls: 'Arrows: D-pad · Enter: Start · Z/Space: A · X: B',
   },
+  'nes/smb3': {
+    system: 'nes',
+    id: 'smb3',
+    name: 'Super Mario Bros. 3',
+    web: buildSmb3Web,
+    webDirectory: gameBuildDirectory('nes/smb3'),
+    defaultPort: 4191,
+    mediaDirectory: join(repositoryRoot, 'roms/nes/smb3'),
+    controls: 'Arrows: D-pad · Enter: Start · Z/Space: A (Jump) · X: B (Run)',
+  },
   'nes/tetris': {
     system: 'nes',
     id: 'tetris',
@@ -140,6 +153,28 @@ export const titles = {
     defaultPort: 4182,
     mediaDirectory: join(repositoryRoot, 'roms/snes/smw'),
     controls: 'Arrows: D-pad · Space/Z: Jump (B) · X: Spin (A) · A/Shift: Run (Y) · Enter: Start',
+  },
+  'snes/alttp': {
+    system: 'snes',
+    id: 'alttp',
+    name: 'The Legend of Zelda: A Link to the Past — Europe',
+    web: buildAlttpWeb,
+    webDirectory: gameBuildDirectory('snes/alttp'),
+    defaultPort: 4192,
+    mediaDirectory: join(repositoryRoot, 'roms/snes/alttp'),
+    controls:
+      'Arrows: move · Space/Z: Sword (B) · X: Action (A) · A/Shift: Item (Y) · Enter: Start',
+  },
+  'snes/dkc': {
+    system: 'snes',
+    id: 'dkc',
+    name: 'Donkey Kong Country — Europe',
+    web: buildDkcWeb,
+    webDirectory: gameBuildDirectory('snes/dkc'),
+    defaultPort: 4193,
+    mediaDirectory: join(repositoryRoot, 'roms/snes/dkc'),
+    controls:
+      'Arrows: move · Space/Z: Jump (B) · A/Shift: Run/Roll (Y) · X: Tag (A) · Enter: Start',
   },
   'n64/sm64': {
     system: 'n64',
@@ -216,9 +251,9 @@ export const titles = {
 } as const;
 export type TitleId = keyof typeof titles;
 
-/** The agreed v0.1.0 release includes these 14 release-ready playable targets
- * across C64, NES, SNES and N64. A recipe or a successful identification alone
- * cannot satisfy the release requirement. */
+/** Required release-ready playable targets across C64, NES, SNES and N64
+ * (17 games total, meeting the 3-game platform bar on every system). A recipe
+ * or a successful identification alone cannot satisfy the release requirement. */
 export const requiredReleaseGames = [
   'c64/lemmings',
   'c64/nebulus',
@@ -229,8 +264,11 @@ export const requiredReleaseGames = [
   'c64/beachhead',
   'c64/boulderdash',
   'nes/smb',
+  'nes/smb3',
   'nes/tetris',
   'snes/smw',
+  'snes/alttp',
+  'snes/dkc',
   'n64/sm64',
   'n64/dk64',
   'n64/quake64',

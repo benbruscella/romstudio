@@ -77,8 +77,9 @@ export class NesPlayer {
       return address >= 0x6000 ? 'cartridge RAM' : 'device registers';
     }
     const offset = this.bus.cartridge.prgOffset(address);
+    const bankSize = this.bus.cartridge.data.mapper === 4 ? 8192 : 16384;
     const hex = offset.toString(16).padStart(5, '0').toUpperCase();
-    return `PRG bank ${Math.floor(offset / 16384)} · ROM offset $${hex}`;
+    return `PRG bank ${Math.floor(offset / bankSize)} · ROM offset $${hex}`;
   }
   enableAudio(sampleRate: number): void {
     if (this.audio?.sampleRate === sampleRate) {

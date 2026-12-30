@@ -123,12 +123,16 @@ export async function buildSnesGame(study: SnesGameStudy, options: SnesBuildOpti
   // Static coverage envelope (unvisited ROM instructions remain separate from observed-source.json).
   const refSys = new SnesSystem(launch);
   const peek = (a: number) => refSys.bus.peek(a);
-  recovery.includeStaticReachable(peek, [
-    { address: media.header.resetVector, m8: true, x8: true },
-    { address: media.header.nmiVector, m8: true, x8: true },
-    { address: media.header.irqVector, m8: true, x8: true },
-  ]);
-  recovery.includeLoRomCodeBanks(peek, study.codeBanks);
+  recovery.includeStaticReachable(
+    peek,
+    [
+      { address: media.header.resetVector, m8: true, x8: true },
+      { address: media.header.nmiVector, m8: true, x8: true },
+      { address: media.header.irqVector, m8: true, x8: true },
+    ],
+    launch.mapping,
+  );
+  recovery.includeCodeBanks(peek, study.codeBanks, launch.mapping);
 
   options.onProgress?.(
     `Lifting ${recovery.instructionList().length.toLocaleString()} 65C816 instructions (${recovery.observedList().length.toLocaleString()} observed)…`,
