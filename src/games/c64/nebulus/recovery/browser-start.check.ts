@@ -12,13 +12,13 @@ export function checkBrowserStart(
   step: (machine: Machine) => void,
 ) {
   let fire = false;
-  const player = title.create(checkpoint, step, () => ({ pressed: fire ? ['Space'] : [] }));
+  const player = title.create(checkpoint, step, () => ({ pressed: fire ? ['KeyZ'] : [] }));
   player.enableAudio(44100);
   for (let frame = 0; frame < 60; frame++) {
     player.advanceFrame();
   }
   assert.equal(player.gap, undefined);
-  assert.equal(player.startPrompt, 'Press Space to start');
+  assert.equal(player.startPrompt, 'Press Z to start');
   assert.equal(player.stats().timer, '—');
   assert.ok(player.takeAudio().some((sample) => Math.abs(sample) > 0.001));
   fire = true;
