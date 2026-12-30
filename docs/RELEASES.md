@@ -2,16 +2,16 @@
 
 This is ROM Studio's durable record of release scope and agreed decisions. [Project status](PROJECT-STATUS.md) records current implementation and evidence; the [specification](SPEC.md) defines technical behavior; [Blue sky](BLUESKY.md) holds ideas beyond committed scope. There is no separate MEMORY.md.
 
-## v0.1 — release candidate
+## v0.1.0 — release scope
 
-**Nine games across four systems, plus the ROM Desk workbench.** The initial six-game scope across C64, NES and N64 (reaffirmed 8 November 2026) was expanded with Donkey Kong 64, Quake 64 and Super Nintendo (Super Mario World) plus ROM Desk Rewind and Click-a-Pixel Archaeology.
+**14 `release-ready` games across four systems, two additional C64 title studies, and the ROM Desk workbench.** The initial six-game scope across C64, NES and N64 (reaffirmed 8 November 2026) was expanded with Donkey Kong 64, Quake 64, Super Nintendo (Super Mario World), ROM Desk Rewind and Click-a-Pixel Archaeology, and C64 platform commonisation with cartridge (`CBM80`) and TAP/Datasette support adding five `release-ready` C64 games plus two `partial-title` studies (and Impossible Mission as a local study).
 
-| System       | Delivered games                                                                 |
-| ------------ | ------------------------------------------------------------------------------- |
-| Commodore 64 | Lemmings, Nebulus / Tower Toppler, Elite                                        |
-| NES          | Super Mario Bros., Tetris                                                       |
-| Super NES    | Super Mario World (Europe PAL rev 1)                                            |
-| Nintendo 64  | Super Mario 64 (Europe rev 0), Donkey Kong 64 (USA rev 0), Quake 64 (USA rev 0) |
+| System       | Delivered `release-ready` games                                                                                   | Additional studies                                                                              |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Commodore 64 | Lemmings, Nebulus / Tower Toppler, Elite, BC's Quest for Tires, Jumpman Junior, Uridium, Beach-Head, Boulder Dash | The Goonies (`partial-title`), California Games (`partial-title`), Impossible Mission (`local`) |
+| NES          | Super Mario Bros., Tetris                                                                                         | —                                                                                               |
+| Super NES    | Super Mario World (Europe PAL rev 1)                                                                              | —                                                                                               |
+| Nintendo 64  | Super Mario 64 (Europe rev 0), Donkey Kong 64 (USA rev 0), Quake 64 (USA rev 0)                                   | —                                                                                               |
 
 ### Product and architecture
 
@@ -66,13 +66,13 @@ The workbench is part of the release, not an optional future add-on. Its core mu
 - Show basic system diagrams connecting CPU, memory, video, sound and input to the modeled devices. Label teaching diagrams distinctly from attributed original electrical schematics.
 - Connect Play, Learn and Desk through compact, accessible browser navigation and direct history URLs. Keep controls usable on desktop, laptop and narrow screens.
 
-Debug commands must act on the real system adapter and the reference tier's static game functions; a browser decoder or dynamic compiler is not introduced to make unsupported code appear to work. Desk may run below full speed. **Implemented across all four systems and nine games** as described in [ROM Desk](DESK.md), including Rewind Filmstrip checkpoints, Click-a-Pixel Archaeology (mapping clicked canvas pixels to VIC-II, NES PPU, SNES S-PPU VRAM, or N64 RDP RDRAM/Z-buffer addresses), and curated symbol tables. Its stepping, rewind and pixel-inspection integration tests pass across all nine games.
+Debug commands must act on the real system adapter and the reference tier's static game functions; a browser decoder or dynamic compiler is not introduced to make unsupported code appear to work. Desk may run below full speed. **Implemented across all four systems and all 14 `release-ready` games** as described in [ROM Desk](DESK.md), including Rewind Filmstrip checkpoints, Click-a-Pixel Archaeology (mapping clicked canvas pixels to VIC-II, NES PPU, SNES S-PPU VRAM, or N64 RDP RDRAM/Z-buffer addresses), and curated symbol tables. Its stepping, rewind and pixel-inspection integration tests pass across all 14 `release-ready` games.
 
 Memory editing, pixel-to-exact-instruction tracing, semantic breakpoints, editors, community remix galleries and multiplayer remain [Blue sky](BLUESKY.md) ideas unless separately promoted into a release.
 
 ### Verification and delivery
 
-Release acceptance includes checks/tests on the actual candidate, original/static replay, game-specific behavior assertions, source mapping checks, controls/audio/performance review and all six games in the workbench. Stepping must agree with ordinary execution at the same machine boundary, and paused inspection must not advance the game. Unsupported paths retain diagnostic provenance. Where a game has a separate play tier, release acceptance also compares it with the reference tier on recorded input routes: game state at frame boundaries, PCM and pictures within their declared tolerance.
+Release acceptance includes checks/tests on the actual candidate, original/static replay, game-specific behavior assertions, source mapping checks, controls/audio/performance review and all required release games in the workbench. Stepping must agree with ordinary execution at the same machine boundary, and paused inspection must not advance the game. Unsupported paths retain diagnostic provenance. Where a game has a separate play tier, release acceptance also compares it with the reference tier on recorded input routes: game state at frame boundaries, PCM and pictures within their declared tolerance.
 
 ### Six games accepted as working — 9 November 2026
 
