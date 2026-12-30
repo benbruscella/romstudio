@@ -1,0 +1,23 @@
+{
+  "id": "smb3-pal-um-0",
+  "title": "Super Mario Bros. 3",
+  "system": "nes",
+  "timing": "pal-2a07",
+  "mediaDirectory": "roms/nes/smb3",
+  "mapper": 4,
+  "mirroring": "mapper-controlled",
+  "media": [
+    {
+      "name": "pal-um-0 prg",
+      "role": "prg",
+      "sha256": "16b4802d4161da837580900b944d5ddf07130106edefd6f2e01b1af1ee4468f5",
+      "boot": true
+    },
+    {
+      "name": "pal-um-0 chr",
+      "role": "chr",
+      "sha256": "06223683a9412026178c9750bad6319caef17de1a6e802b8066bccef4f8f6f53",
+      "boot": false
+    }
+  ]
+}

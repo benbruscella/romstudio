@@ -35,6 +35,7 @@ const packaged = async (key: string) => {
 
 for (const key of [
   'nes/smb',
+  'nes/smb3',
   'nes/tetris',
   'c64/lemmings',
   'c64/nebulus',
@@ -194,7 +195,7 @@ for (const key of ['n64/sm64', 'n64/dk64', 'n64/quake64']) {
   });
 }
 
-for (const key of ['snes/smw']) {
+for (const key of ['snes/smw', 'snes/alttp', 'snes/dkc']) {
   test(`${key}: Desk 65C816 stepping matches ordinary frames`, async (context) => {
     const directory = await packaged(key);
     if (!directory) {

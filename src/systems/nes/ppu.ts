@@ -244,7 +244,8 @@ export class NesPpu {
       nametables = this.nametables,
       ntBase = this.cartridge.ntBase,
       chr = this.cartridge.chr,
-      chrBase = this.ctrl & 16 ? this.cartridge.chrBase1 : this.cartridge.chrBase0,
+      chrBases = this.cartridge.chrBases,
+      bgTable = this.ctrl & 16 ? 0x1000 : 0,
       palette = this.palette,
       pixels32 = this.pixels32,
       rowPixelBase = this.line << 8,
@@ -268,7 +269,8 @@ export class NesPpu {
             tile = nametables[ntOffset + rowShift + column]!,
             attributes = nametables[ntOffset + attrRowBase + (column >>> 2)]!,
             shift = rowAttrBit | (column & 2),
-            chrOffset = chrBase + (tile << 4) + fineY;
+            patternAddr = bgTable + (tile << 4) + fineY,
+            chrOffset = chrBases[patternAddr >>> 10]! + (patternAddr & 0x3ff);
           tileAttr = ((attributes >>> shift) & 3) << 2;
           tileLow = chr[chrOffset]!;
           tileHigh = chr[chrOffset + 8]!;
@@ -325,12 +327,23 @@ export class NesPpu {
             remaining -= skip;
             continue;
           }
-          const next = this.dot < 257 ? 257 : this.dot < 328 ? 328 : this.dot < 336 ? 336 : 340;
+          const next =
+            this.dot < 257
+              ? 257
+              : this.dot < 260
+                ? 260
+                : this.dot < 328
+                  ? 328
+                  : this.dot < 336
+                    ? 336
+                    : 340;
           const advance = Math.min(remaining, next - this.dot);
           this.dot += advance;
           remaining -= advance;
           if (this.dot === 257) {
             this.v = (this.v & ~0x41f) | (this.t & 0x41f);
+          } else if (this.dot === 260) {
+            this.cartridge.clockIrq();
           } else if (this.dot === 328 || this.dot === 336) {
             this.incrementX();
           }
@@ -418,6 +431,9 @@ export class NesPpu {
       }
       if (this.dot === 257) {
         this.v = (this.v & ~0x41f) | (this.t & 0x41f);
+      }
+      if (this.dot === 260) {
+        this.cartridge.clockIrq();
       }
       if (this.dot >= 280 && this.dot <= 304) {
         this.v = (this.v & ~0x7be0) | (this.t & 0x7be0);

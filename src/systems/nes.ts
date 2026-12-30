@@ -32,6 +32,8 @@ export const nes: SystemAdapter = {
     'ines-header',
     'nrom',
     'mmc1',
+    'mmc3',
+    'mmc3-irq',
     'ppu-tiles',
     'ppu-sprites',
     'ppu-scroll',

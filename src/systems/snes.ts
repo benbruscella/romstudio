@@ -63,6 +63,7 @@ export const snesBrowserPackage = {
     'systems/snes/bus.js',
     'systems/snes/system.js',
     'systems/snes/player.js',
+    'systems/snes/title.js',
     'web/saves.js',
     'web/desk/wdc65816.js',
   ],

@@ -188,7 +188,8 @@ export class NesSystemBus implements Bus {
       return true;
     }
     const nmi = this.ppu.nmiPending;
-    if (!nmi && !(this.apu.irq && !(machine.p & 4))) {
+    const irq = this.apu.irq || this.cartridge.irq;
+    if (!nmi && !(irq && !(machine.p & 4))) {
       return false;
     }
     if (nmi) {
@@ -233,7 +234,7 @@ export class NesSystemBus implements Bus {
       dmaPending: this.dmaPending,
       ram: [...this.ram],
       apu: this.apu.snapshot(),
-      mapper: { ...this.cartridge.registers },
+      mapper: this.cartridge.snapshot(),
       prgRam: [...this.cartridge.ram],
       chrRam: this.cartridge.chrRam ? [...this.cartridge.chr] : [],
       ppu: this.ppu.snapshot(),
@@ -256,7 +257,7 @@ export class NesSystemBus implements Bus {
     this.dmaPending = state.dmaPending;
     this.ram.set(state.ram);
     this.apu.restore(state.apu);
-    Object.assign(this.cartridge.registers, state.mapper);
+    this.cartridge.restore(state.mapper);
     this.cartridge.ram.set(state.prgRam);
     if (this.cartridge.chrRam && state.chrRam.length) {
       this.cartridge.chr.set(state.chrRam);

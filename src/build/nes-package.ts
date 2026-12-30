@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pcm16Wave } from '../analysis/audio-file.js';
-import { nesProgramInstructions } from '../analysis/nes-code.js';
+import { nesProgramInstructions, type Mmc3CodeWindows } from '../analysis/nes-code.js';
 import type { NesAnalysisJob, NesAnalysisResult, NesRoute } from '../analysis/nes-worker.js';
 import { analyseInProcess } from '../analysis/process.js';
 import {
@@ -48,6 +48,8 @@ export interface NesGameStudy {
   routes: readonly NesRoute[];
   /** Build checked structured routines for Learn (issue #10). */
   structured?: boolean;
+  /** Optional MMC3 window-to-bank coverage envelope (reduces lifting pure data banks). */
+  mmc3Windows?: Mmc3CodeWindows;
 }
 
 export type NesBuildOptions = StartupOptions & {
@@ -106,7 +108,7 @@ export async function buildNesGame(study: NesGameStudy, options: NesBuildOptions
   const program = emitRecoveredProgram(
     traces.map((trace) => trace.result.trace!),
     {},
-    [...controlFlow.instructions, ...nesProgramInstructions(launch)],
+    [...controlFlow.instructions, ...nesProgramInstructions(launch, study.mmc3Windows)],
   );
   const scratch = new Uint8Array(65536),
     instructions = traces[0]!.result.trace!.variants.map((variant) => {
