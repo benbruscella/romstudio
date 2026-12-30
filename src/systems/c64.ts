@@ -21,7 +21,7 @@ export const c64: SystemAdapter = {
       ArrowDown: 'down',
       ArrowLeft: 'left',
       ArrowRight: 'right',
-      Space: 'fire',
+      KeyZ: 'fire',
     },
     diskSwitching: true,
     serializable: false,

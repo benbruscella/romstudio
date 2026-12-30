@@ -34,6 +34,11 @@ export interface TitleAction {
   toggle?: boolean;
   counter?: { stat: string; id: string };
 }
+export interface KeyLegendRow {
+  readonly keys: readonly string[];
+  readonly codes: readonly string[];
+  readonly label: string;
+}
 export interface BrowserTitle {
   id: string;
   title: string;
@@ -57,6 +62,11 @@ export interface BrowserTitle {
   }) => DeskTarget;
   stats: readonly { id: string; label: string }[];
   actions: readonly TitleAction[];
+  /** Host KeyboardEvent.code values accepted by this game (used by both the
+   * game shell and parent library iframe key forwarding). */
+  keys?: readonly string[];
+  /** Structured keycap legend rendered prominently in the Controls panel. */
+  keyLegend?: readonly KeyLegendRow[];
   help: readonly string[];
   example: string;
   learn: readonly { text: string; href: string }[];

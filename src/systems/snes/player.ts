@@ -44,6 +44,7 @@ export function snesButtonsFromControls(controls: BrowserControls): number {
         buttons |= 0x4000; // Y (run / fire)
         break;
       case 'ShiftRight':
+      case 'Tab':
         buttons |= 0x2000; // Select
         break;
       case 'Enter':

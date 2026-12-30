@@ -1,5 +1,5 @@
 import { browserTitle } from './titles.js';
-import { browserKey } from './keyboard.js';
+import { browserKey, isShortcutEvent } from './keyboard.js';
 import { BrowserAudio } from './audio.js';
 import { deleteSave, loadSave, writeSave } from './saves.js';
 import type { BrowserControls } from '../runtime/controls.js';
@@ -115,7 +115,7 @@ function pulse(action: TitleAction): void {
 const heldInput = (frame: number): BrowserControls => {
   const pressed = new Set([...held, ...(pulses.get(frame) ?? [])]);
   if (fireFrames.has(frame)) {
-    pressed.add('Space');
+    pressed.add('KeyZ');
   }
   const pad = navigator.getGamepads?.().find((pad) => pad?.connected);
   if (pad) {
@@ -132,7 +132,7 @@ const heldInput = (frame: number): BrowserControls => {
       pressed.add('ArrowRight');
     }
     if (pad.buttons[0]?.pressed) {
-      pressed.add('Space');
+      pressed.add('KeyZ');
     }
     if (pad.buttons[1]?.pressed) {
       const shortcut = title.actions.find((action) => action.id === title.gamepadShortcut);
@@ -389,7 +389,7 @@ function configureTitle(): void {
       button.setAttribute('aria-pressed', 'false');
     }
     if (action.hint) {
-      const hint = document.createElement('span');
+      const hint = document.createElement('kbd');
       hint.textContent = action.hint;
       button.append(hint);
     }
@@ -402,6 +402,36 @@ function configureTitle(): void {
     }
     button.addEventListener('click', () => pulse(action));
     get('title-actions').append(button);
+  }
+  acceptedKeys = new Set([
+    ...commonKeys,
+    ...(title.keys ?? []),
+    ...title.actions.map((action) => action.code),
+  ]);
+  document.body.dataset.gameKeys = [...acceptedKeys].join(',');
+  const keyLegend = document.getElementById('key-legend');
+  if (keyLegend && title.keyLegend?.length) {
+    keyLegend.replaceChildren();
+    for (const row of title.keyLegend) {
+      const line = document.createElement('div');
+      line.className = 'key-row';
+      const caps = document.createElement('span');
+      caps.className = 'key-caps';
+      row.keys.forEach((label, index) => {
+        const kbd = document.createElement('kbd');
+        kbd.textContent = label;
+        const code = row.codes[index] ?? row.codes[0];
+        if (code) {
+          kbd.dataset.code = code;
+        }
+        caps.append(kbd);
+      });
+      const text = document.createElement('span');
+      text.className = 'key-label';
+      text.textContent = row.label;
+      line.append(caps, text);
+      keyLegend.append(line);
+    }
   }
   for (const line of title.help) {
     const p = document.createElement('p');
@@ -457,21 +487,35 @@ const commonKeys = new Set([
   'ArrowDown',
   'ArrowLeft',
   'ArrowRight',
-  'Space',
   'Enter',
   'KeyZ',
   'KeyX',
   'ShiftRight',
 ]);
+let acceptedKeys = new Set(commonKeys);
 const lastPulse = new Map<string, number>();
+function setKeyHighlight(code: string, active: boolean): void {
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>(`[data-code="${code}"]`))) {
+    el.classList.toggle('active', active);
+  }
+  for (const btn of Array.from(
+    document.querySelectorAll<HTMLElement>(`#title-actions [data-keycode="${code}"]`),
+  )) {
+    btn.classList.toggle('active', active);
+  }
+}
+function clearKeyHighlights(): void {
+  for (const el of Array.from(
+    document.querySelectorAll<HTMLElement>('.active[data-code], .active[data-keycode]'),
+  )) {
+    el.classList.remove('active');
+  }
+}
 function keyboard(code: string, down: boolean, repeat = false): boolean {
-  if (
-    !(commonKeys.has(code) || title?.actions.some((action) => action.code === code)) ||
-    !player ||
-    !running
-  ) {
+  if (!acceptedKeys.has(code) || !player || !running) {
     return false;
   }
+  setKeyHighlight(code, down);
   if (!down) {
     held.delete(code);
     return true;
@@ -504,8 +548,9 @@ function keyboard(code: string, down: boolean, repeat = false): boolean {
 }
 document.addEventListener('keydown', (event) => {
   if (
-    event.target instanceof HTMLElement &&
-    ['SELECT', 'INPUT', 'TEXTAREA'].includes(event.target.tagName)
+    isShortcutEvent(event) ||
+    (event.target instanceof HTMLElement &&
+      ['SELECT', 'INPUT', 'TEXTAREA'].includes(event.target.tagName))
   ) {
     return;
   }
@@ -547,10 +592,14 @@ window.addEventListener('message', (event) => {
   }
   keyboard(browserKey({ code: data.code, key: data.key }), data.down, !!data.repeat);
 });
-window.addEventListener('blur', () => held.clear());
+window.addEventListener('blur', () => {
+  held.clear();
+  clearKeyHighlights();
+});
 window.addEventListener('pagehide', () => audio.stop());
 document.addEventListener('visibilitychange', () => {
   held.clear();
+  clearKeyHighlights();
   lastTime = 0;
   accumulated = 0;
   audio.stop();
@@ -564,7 +613,7 @@ for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('[d
     event.preventDefault();
     button.setPointerCapture(event.pointerId);
     held.add(key);
-    if (key === 'Space' && player) {
+    if (key === 'KeyZ' && player) {
       fireFrames.add(player.controlFrames + 1);
     }
   });

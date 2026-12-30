@@ -200,7 +200,33 @@ canvas.smooth {
 }
 .game-actions button {
   font-size: 12px;
-  padding: 7px 11px;
+  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.title-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.title-actions button kbd {
+  margin-right: 0;
+  font-size: 10px;
+  padding: 1px 5px;
+  min-width: 18px;
+}
+.title-actions button.active,
+.title-actions button:active {
+  border-color: var(--green);
+  color: var(--green);
+  background: rgba(52, 211, 153, 0.14);
+}
+.title-actions button.active kbd {
+  border-color: var(--green);
+  color: #041d14;
+  background: var(--green);
 }
 .game-actions .quiet {
   background: transparent;
@@ -322,26 +348,65 @@ h2 {
   font: 600 11px/1 var(--mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--subtle);
-  margin: 0 0 12px;
+  color: var(--green);
+  margin: 0 0 10px;
+}
+.key-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+}
+.key-caps {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  align-items: center;
+  flex-shrink: 0;
+}
+.key-label {
+  font-size: 11.5px;
+  color: var(--ink);
+  font-weight: 500;
+  text-align: right;
 }
 .help p {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
-  line-height: 1.65;
-  margin: 7px 0;
+  line-height: 1.55;
+  margin: 6px 0;
 }
 kbd {
   display: inline-block;
   min-width: 22px;
   text-align: center;
   border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
   background: var(--bg);
   border-radius: 5px;
-  font: 10.5px var(--mono);
+  font: 700 10.5px/1.3 var(--mono);
   padding: 2px 5px;
   color: var(--ink);
-  margin-right: 4px;
+  margin-right: 2px;
+  transition:
+    background 0.08s,
+    border-color 0.08s,
+    color 0.08s;
+}
+kbd.active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #041d14;
 }
 .separator {
   margin: 0 4px;

@@ -91,6 +91,17 @@ export function c64KeyboardMap(...codes: readonly string[]): Record<string, numb
   return map;
 }
 
+/** Mac-friendly mapping for C64 function keys (F1/F3/F5/F7 -> Q/W/E/R).
+ * Avoids physical function keys, which macOS intercepts for system actions. */
+export function c64FunctionKeys(): Record<string, number> {
+  return {
+    KeyQ: C64_KEY_MATRIX.F1!,
+    KeyW: C64_KEY_MATRIX.F3!,
+    KeyE: C64_KEY_MATRIX.F5!,
+    KeyR: C64_KEY_MATRIX.F7!,
+  };
+}
+
 const DEFAULT_KEYS: Readonly<Record<string, number>> = { Digit8: 27, Delete: 0 };
 
 /** Host key names become active-low C64 pins only at this system boundary. */
@@ -110,6 +121,11 @@ export function c64ControlsFromBrowser(
     if (pressed.has(code)) {
       joystick &= ~bit;
     }
+  }
+  // KeyZ is the standard Fire key across all systems (unless a game explicitly
+  // maps KeyZ to the C64 letter Z switch 12).
+  if (pressed.has('KeyZ') && keyMap.KeyZ !== 12) {
+    joystick &= ~16;
   }
   const keys = new Set<number>();
   for (const [code, matrixKey] of Object.entries(keyMap)) {

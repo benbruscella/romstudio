@@ -5,12 +5,12 @@ export const title: N64WebTitle = {
   title: 'Donkey Kong 64',
   eyebrow: 'NINTENDO 64 / USA',
   description:
-    'Start at Donkey Kong 64’s original title screen. Press Enter to open the Adventure menu, then Space to begin a game. This N64 recovery is still being tested.',
+    'Start at Donkey Kong 64’s original title screen. Press Enter to open the Adventure menu, then Z to begin a game.',
   actions: n64StandardActions,
   help: [
     'Arrows: analog stick / move through menus.',
-    'Enter: Start / pause. Space or Z: A / jump. X: B.',
-    'Left Shift: Z. Right Shift: R. I/J/K/L: camera C buttons.',
-    'From the title screen, press Enter to open the Adventure menu, then Space to select a file.',
+    'Enter: Start / pause. Z: A / jump. X: B.',
+    'A or Left Shift: Z trigger. Q: L. W or Right Shift: R. I/J/K/L: camera C buttons.',
+    'From the title screen, press Enter to open the Adventure menu, then Z to select a file.',
   ],
 };

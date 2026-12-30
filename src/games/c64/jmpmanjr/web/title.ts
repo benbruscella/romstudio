@@ -9,17 +9,30 @@ export const title = c64BrowserTitle({
   goal: 'DEFUSE THE BOMBS',
   heading: 'Twelve levels. Collect every bomb before time runs out.',
   description:
-    'Press 1 for one player, then 1–8 for game speed (3 is standard). Use Arrow keys to run and climb ladders/ropes, and Space/Fire to jump.',
+    'Press 1 for one player, then 1–8 for game speed (3 is standard). Use Arrow keys to run and climb ladders/ropes, and Z to jump.',
   actions: [
     { id: 'one-player', label: '1 Player', hint: '1', code: 'Digit1', offsets: [1, 2, 3, 4] },
     { id: 'speed-3', label: 'Speed 3', hint: '3', code: 'Digit3', offsets: [1, 2, 3, 4] },
-    { id: 'jump', label: 'Jump', hint: 'SPACE', code: 'Space', offsets: [1, 2, 3, 4] },
+    { id: 'jump', label: 'Jump', hint: 'Z', code: 'KeyZ', offsets: [1, 2, 3, 4] },
+  ],
+  keyLegend: [
+    {
+      keys: ['↑', '↓', '←', '→'],
+      codes: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'],
+      label: 'Run & Climb',
+    },
+    { keys: ['Z'], codes: ['KeyZ'], label: 'Jump (Fire)' },
+    { keys: ['1–4'], codes: ['Digit1', 'Digit2', 'Digit3', 'Digit4'], label: 'Players' },
+    {
+      keys: ['1–8'],
+      codes: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8'],
+      label: 'Speed (3 std)',
+    },
+    { keys: ['P'], codes: ['KeyP'], label: 'Pause' },
   ],
   help: [
-    '1–4: select number of players on the title screen.',
-    '1–8: select game speed (1 fastest, 8 slowest; 3 recommended).',
-    'Arrows: run left/right, climb ladders and ropes.',
-    'Space / Fire: jump.',
+    'On the title screen: press 1–4 for players, then 1–8 for speed (3 recommended).',
+    'Arrows run and climb ladders/ropes. Z jumps. P pauses.',
   ],
   example:
     'A recorded sequence selects 1 player at speed 3, enters Level 1 ("Nothing to it.") and runs and jumps across the lower girder.',
@@ -34,8 +47,6 @@ export const title = c64BrowserTitle({
     'Digit6',
     'Digit7',
     'Digit8',
-    'Space',
-    'Enter',
     'KeyP',
   ),
 });

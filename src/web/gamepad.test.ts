@@ -30,6 +30,6 @@ test('sampleN64Gamepad maps triggers, bumpers, face buttons, and right stick to 
   assert.ok(result.stickX > 0 && result.stickY > 0);
   assert.deepEqual(
     result.pressed.sort(),
-    ['Enter', 'KeyI', 'KeyL', 'KeyQ', 'ShiftLeft', 'ShiftRight', 'Space'].sort(),
+    ['Enter', 'KeyI', 'KeyL', 'KeyQ', 'KeyZ', 'ShiftLeft', 'ShiftRight'].sort(),
   );
 });

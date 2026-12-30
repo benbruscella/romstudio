@@ -41,7 +41,7 @@ export function sampleN64Gamepad(pad: GamepadLike): {
   const pressed: string[] = [];
   const stick = scaleAnalogStick(pad.axes[0] ?? 0, pad.axes[1] ?? 0);
   const buttonMap: readonly (readonly [number, string])[] = [
-    [0, 'Space'], // A / Cross -> N64 A
+    [0, 'KeyZ'], // A / Cross -> N64 A
     [1, 'KeyX'], // B / Circle -> N64 B
     [2, 'KeyX'], // X / Square -> N64 B
     [3, 'KeyI'], // Y / Triangle -> C-Up

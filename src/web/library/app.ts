@@ -755,37 +755,76 @@ try {
 // Keyboard events do not bubble out of an iframe. Forward keys that arrive at
 // the library body so clicking navigation or the surrounding frame cannot
 // silently strand game input in the parent document.
-const gameKeys = new Set([
+const fallbackGameKeys = new Set([
   'ArrowUp',
   'ArrowDown',
   'ArrowLeft',
   'ArrowRight',
-  'Space',
   'Enter',
   'KeyZ',
   'KeyX',
+  'KeyA',
+  'KeyS',
+  'KeyQ',
+  'KeyW',
+  'ShiftLeft',
   'ShiftRight',
+  'Tab',
+  'KeyI',
+  'KeyJ',
+  'KeyK',
+  'KeyL',
   'Digit8',
   'Numpad8',
   'Delete',
   'Backspace',
 ]);
+function frameAcceptedKeys(frame: HTMLIFrameElement | null): Set<string> {
+  const keys = new Set(fallbackGameKeys);
+  const doc = frame?.contentDocument;
+  const declared = doc?.body?.dataset.gameKeys;
+  if (declared) {
+    for (const code of declared.split(',')) {
+      if (code) {
+        keys.add(code);
+      }
+    }
+  }
+  for (const button of Array.from(doc?.querySelectorAll<HTMLElement>('[data-keycode]') ?? [])) {
+    if (button.dataset.keycode) {
+      keys.add(button.dataset.keycode);
+    }
+  }
+  return keys;
+}
+function normalizedParentCode(event: KeyboardEvent): string {
+  if (event.code === 'Backspace' || event.key === 'Backspace') {
+    return 'Delete';
+  }
+  if (/^Numpad[0-9]$/.test(event.code)) {
+    return 'Digit' + event.code.slice(6);
+  }
+  if (event.code === 'NumpadEnter') {
+    return 'Enter';
+  }
+  return event.code;
+}
 for (const type of ['keydown', 'keyup'] as const) {
   document.addEventListener(type, (event) => {
     if (!document.body.classList.contains('playing') || document.body.classList.contains('desk')) {
       return;
     }
-    const gameFrame = document.querySelector('iframe');
-    const actionCodes = Array.from(
-      gameFrame?.contentDocument?.querySelectorAll<HTMLElement>('[data-keycode]') ?? [],
-    ).map((button) => button.dataset.keycode);
-    if (!gameKeys.has(event.code) && !actionCodes.includes(event.code)) {
+    if (type === 'keydown' && (event.metaKey || event.ctrlKey || event.altKey)) {
+      return;
+    }
+    const frame = document.querySelector('iframe');
+    const accepted = frameAcceptedKeys(frame);
+    if (!accepted.has(event.code) && !accepted.has(normalizedParentCode(event))) {
       return;
     }
     if (event.target instanceof Element && event.target.closest('a,button,input,textarea,select')) {
       return;
     }
-    const frame = document.querySelector('iframe');
     if (!frame?.contentWindow) {
       return;
     }
@@ -805,12 +844,7 @@ for (const type of ['keydown', 'keyup'] as const) {
 
 window.addEventListener('blur', () => {
   const frame = document.querySelector('iframe');
-  const actionCodes = Array.from(
-    frame?.contentDocument?.querySelectorAll<HTMLElement>('[data-keycode]') ?? [],
-  )
-    .map((button) => button.dataset.keycode!)
-    .filter(Boolean);
-  for (const code of new Set([...gameKeys, ...actionCodes])) {
+  for (const code of frameAcceptedKeys(frame)) {
     frame?.contentWindow?.postMessage(
       { type: 'rom-studio-key', code, key: code, down: false },
       location.origin,
