@@ -21,18 +21,17 @@ export const title = c64BrowserTitle({
       codes: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'],
       label: 'Run & Climb',
     },
-    { keys: ['Z'], codes: ['KeyZ'], label: 'Jump (Fire)' },
+    { keys: ['Z'], codes: ['KeyZ'], label: 'Jump (with ← / →)' },
     { keys: ['1–4'], codes: ['Digit1', 'Digit2', 'Digit3', 'Digit4'], label: 'Players' },
     {
       keys: ['1–8'],
       codes: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8'],
       label: 'Speed (3 std)',
     },
-    { keys: ['P'], codes: ['KeyP'], label: 'Pause' },
   ],
   help: [
     'On the title screen: press 1–4 for players, then 1–8 for speed (3 recommended).',
-    'Arrows run and climb ladders/ropes. Z jumps. P pauses.',
+    'Arrows run and climb ladders/ropes. Hold Left or Right + Z to jump.',
   ],
   example:
     'A recorded sequence selects 1 player at speed 3, enters Level 1 ("Nothing to it.") and runs and jumps across the lower girder.',
@@ -47,6 +46,5 @@ export const title = c64BrowserTitle({
     'Digit6',
     'Digit7',
     'Digit8',
-    'KeyP',
   ),
 });
