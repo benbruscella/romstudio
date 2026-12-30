@@ -38,17 +38,26 @@ export const lemmings = c64BrowserTitle({
     {
       id: 'nuke',
       label: 'Nuke remaining',
+      hint: 'DEL',
       code: 'Delete',
       offsets: [1, 2, 3, 4, 5, 6, 13, 14, 15, 16, 17, 18],
       quiet: true,
     },
   ],
+  keyLegend: [
+    {
+      keys: ['↑', '↓', '←', '→'],
+      codes: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'],
+      label: 'Move crosshair',
+    },
+    { keys: ['Z'], codes: ['KeyZ'], label: 'Assign skill (Fire)' },
+    { keys: ['8'], codes: ['Digit8'], label: 'Select Digger' },
+    { keys: ['Del'], codes: ['Delete'], label: 'Nuke (tap twice)' },
+  ],
   gamepadShortcut: 'digger',
   help: [
-    'The study runs automatically. Use the keys or on-screen controls.',
-    'Arrow keys move the crosshair.',
-    '8 selects digger. Space fires.',
-    'Delete / Backspace twice ends the remaining lemmings.',
+    'Arrows move the crosshair. 8 selects digger. Z assigns it to a walking lemming.',
+    'Tap Delete / Backspace twice to end remaining lemmings.',
   ],
   example:
     'One digger opens a passage. Six lemmings reach the exit; the example then ends the two trapped lemmings using the original nuke control. It plays at 4× speed.',

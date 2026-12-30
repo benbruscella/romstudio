@@ -15,18 +15,16 @@ export const nebulus = c64BrowserTitle({
   goal: 'MAKE THE CLIMB',
   heading: 'One tower. A long way up.',
   description:
-    'The original title runs automatically. Enable sound for the music, then press Space to begin and guide Pogo around the tower.',
+    'The original title runs automatically. Enable sound for the music, then press Z to begin and guide Pogo around the tower.',
   stats: [
     { id: 'tower', label: 'TOWER' },
     { id: 'lives', label: 'LIVES' },
     { id: 'timer', label: 'TIME' },
   ],
-  actions: [{ id: 'fire', label: 'Fire / Jump', hint: 'SPACE', code: 'Space', offsets: [1, 2] }],
+  actions: [{ id: 'fire', label: 'Fire / Jump', hint: 'Z', code: 'KeyZ', offsets: [1, 2] }],
   help: [
-    'Press Space or Fire to start from the title screen.',
-    'Left / Right move around the tower.',
-    'Up enters a door or raises a lift. Down lowers a lift.',
-    'Space fires or jumps. Press it while walking to jump.',
+    'Z (Fire): start from the title screen, shoot, or jump while walking.',
+    'Left / Right: walk around the tower. Up: enter doors / raise lifts. Down: lower lifts.',
   ],
   example:
     'A recorded sequence exercises movement, fire and directional jumps through the original game. It demonstrates controls; it is not a tower-completion route.',
@@ -53,7 +51,7 @@ export const nebulus = c64BrowserTitle({
       advanceFrame: () => player.advanceFrame(),
       desk: player,
       get startPrompt() {
-        return player.waitingToStart ? 'Press Space to start' : undefined;
+        return player.waitingToStart ? 'Press Z to start' : undefined;
       },
       enableAudio: (rate) => player.enableAudio(rate),
       takeAudio: () => player.takeAudio(),

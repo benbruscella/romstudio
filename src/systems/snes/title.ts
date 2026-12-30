@@ -1,5 +1,5 @@
 import type { Wdc65816Machine } from '../../runtime/wdc65816.js';
-import type { BrowserTitle, ShellPlayer } from '../../web/shell-types.js';
+import type { BrowserTitle, KeyLegendRow, ShellPlayer } from '../../web/shell-types.js';
 import { wdc65816Desk } from '../../web/desk/wdc65816.js';
 import {
   replaySnesControls,
@@ -25,6 +25,7 @@ export interface SnesTitleConfig {
   readonly stats?: BrowserTitle['stats'];
   readonly readStats?: (wram: Uint8Array) => Record<string, string | number>;
   readonly actions?: BrowserTitle['actions'];
+  readonly keyLegend?: readonly KeyLegendRow[];
   readonly help: BrowserTitle['help'];
   readonly example: string;
   readonly learn?: BrowserTitle['learn'];
@@ -49,10 +50,40 @@ export function snesBrowserTitle(game: SnesTitleConfig): BrowserTitle {
     saveKey: `snes/${game.id}/sram`,
     stats: game.stats ?? [],
     actions: game.actions ?? [
-      { id: 'start', label: 'Enter · Start', code: 'Enter', offsets: [1, 2, 3] },
-      { id: 'b', label: 'Space/Z · B', code: 'Space', offsets: [1, 2, 3] },
-      { id: 'a', label: 'X · A', code: 'KeyX', offsets: [1, 2, 3] },
-      { id: 'y', label: 'A/Shift · Y', code: 'KeyA', offsets: [1, 2, 3] },
+      { id: 'start', label: 'Start', hint: 'ENTER', code: 'Enter', offsets: [1, 2, 3] },
+      { id: 'b', label: 'B', hint: 'Z', code: 'KeyZ', offsets: [1, 2, 3] },
+      { id: 'a', label: 'A', hint: 'X', code: 'KeyX', offsets: [1, 2, 3] },
+      { id: 'y', label: 'Y', hint: 'A', code: 'KeyA', offsets: [1, 2, 3] },
+    ],
+    keys: [
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'KeyZ',
+      'KeyX',
+      'KeyA',
+      'ShiftLeft',
+      'KeyS',
+      'KeyQ',
+      'KeyW',
+      'Enter',
+      'ShiftRight',
+      'Tab',
+    ],
+    keyLegend: game.keyLegend ?? [
+      {
+        keys: ['↑', '↓', '←', '→'],
+        codes: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'],
+        label: 'D-Pad',
+      },
+      { keys: ['Z'], codes: ['KeyZ'], label: 'B (Jump / Primary)' },
+      { keys: ['X'], codes: ['KeyX'], label: 'A (Action / Spin)' },
+      { keys: ['A', 'L⇧'], codes: ['KeyA', 'ShiftLeft'], label: 'Y (Run / Item)' },
+      { keys: ['S'], codes: ['KeyS'], label: 'X (Special / Map)' },
+      { keys: ['Q', 'W'], codes: ['KeyQ', 'KeyW'], label: 'L / R Shoulders' },
+      { keys: ['Enter'], codes: ['Enter'], label: 'Start / Pause' },
+      { keys: ['Tab', 'R⇧'], codes: ['Tab', 'ShiftRight'], label: 'Select' },
     ],
     help: game.help,
     example: game.example,

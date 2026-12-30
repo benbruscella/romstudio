@@ -65,3 +65,13 @@ test('routes must list input events in poll order', () => {
   assert.throws(() => pad.setRoute([{ poll: 1.5, input: { pressed: [] } }]));
   assert.equal(pad.routeActive, false);
 });
+
+test('N64 unified trigger keys map A/LeftShift to Z, Q to L, and W/RightShift to R', () => {
+  const pad = new N64Controls();
+  pad.update({ pressed: ['KeyA', 'KeyQ', 'KeyW'] });
+  assert.equal(pad.sample().buttons, 0x2000 | 0x0020 | 0x0010);
+  pad.update({ pressed: ['ShiftLeft', 'ShiftRight'] });
+  assert.equal(pad.sample().buttons, 0x2000 | 0x0020 | 0x0010);
+  pad.sample();
+  assert.equal(pad.sample().buttons, 0x2000 | 0x0010);
+});

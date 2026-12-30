@@ -114,20 +114,67 @@ export interface N64WebTitle {
   title: string;
   eyebrow: string;
   description: string;
-  actions: readonly { code: string; label: string }[];
+  actions: readonly { code: string; hint?: string; label: string }[];
+  keyLegend?: readonly {
+    readonly keys: readonly string[];
+    readonly codes: readonly string[];
+    readonly label: string;
+  }[];
   help: readonly string[];
 }
 /** Standard N64 controller action buttons shared across cartridge title pages. */
-export const n64StandardActions: readonly { code: string; label: string }[] = [
-  { code: 'Enter', label: 'Enter · Start' },
-  { code: 'Space', label: 'Space · A' },
-  { code: 'KeyX', label: 'X · B' },
-  { code: 'ShiftLeft', label: 'Left Shift · Z' },
-  { code: 'ShiftRight', label: 'Right Shift · R' },
-  { code: 'KeyI', label: 'I · C↑' },
-  { code: 'KeyJ', label: 'J · C←' },
-  { code: 'KeyK', label: 'K · C↓' },
-  { code: 'KeyL', label: 'L · C→' },
+export const n64StandardActions: readonly { code: string; hint: string; label: string }[] = [
+  { code: 'Enter', hint: 'ENTER', label: 'Start' },
+  { code: 'KeyZ', hint: 'Z', label: 'A' },
+  { code: 'KeyX', hint: 'X', label: 'B' },
+  { code: 'KeyA', hint: 'A', label: 'Z Trigger' },
+  { code: 'KeyQ', hint: 'Q', label: 'L' },
+  { code: 'KeyW', hint: 'W', label: 'R' },
+  { code: 'KeyI', hint: 'I', label: 'C↑' },
+  { code: 'KeyJ', hint: 'J', label: 'C←' },
+  { code: 'KeyK', hint: 'K', label: 'C↓' },
+  { code: 'KeyL', hint: 'L', label: 'C→' },
+];
+/** Standard N64 keycap legend displayed in the Controls panel. */
+export const n64StandardLegend: readonly {
+  readonly keys: readonly string[];
+  readonly codes: readonly string[];
+  readonly label: string;
+}[] = [
+  {
+    keys: ['↑', '↓', '←', '→'],
+    codes: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'],
+    label: 'Control Stick',
+  },
+  { keys: ['Z'], codes: ['KeyZ'], label: 'A (Jump / Confirm)' },
+  { keys: ['X'], codes: ['KeyX'], label: 'B (Attack / Back)' },
+  { keys: ['A', 'L⇧'], codes: ['KeyA', 'ShiftLeft'], label: 'Z Trigger' },
+  { keys: ['Q', 'W', 'R⇧'], codes: ['KeyQ', 'KeyW', 'ShiftRight'], label: 'L / R Shoulders' },
+  {
+    keys: ['I', 'J', 'K', 'L'],
+    codes: ['KeyI', 'KeyJ', 'KeyK', 'KeyL'],
+    label: 'C Buttons',
+  },
+  { keys: ['Enter'], codes: ['Enter'], label: 'Start / Pause' },
+];
+/** All host keyboard codes accepted by the N64 controller adapter. */
+export const n64AcceptedKeys: readonly string[] = [
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'KeyZ',
+  'KeyX',
+  'KeyA',
+  'ShiftLeft',
+  'KeyQ',
+  'KeyW',
+  'ShiftRight',
+  'Enter',
+  'KeyI',
+  'KeyJ',
+  'KeyK',
+  'KeyL',
 ];
 /** Frame timing from the machine worker. `produced`: the guest finished a
  * frame (VI FullSync). `drawn`: a finished picture became available. `busy`:

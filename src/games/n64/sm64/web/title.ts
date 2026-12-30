@@ -9,8 +9,8 @@ export const title: N64WebTitle = {
   actions: n64StandardActions,
   help: [
     'Arrows: analog stick / move the menu hand.',
-    'Enter: Start / pause. Space or Z: A / jump. X: B.',
-    'Left Shift: Z. Right Shift: R. I/J/K/L: camera C buttons.',
-    'With no saves, this European version first opens language settings. Move the hand to Return and press A to reach file select.',
+    'Enter: Start / pause. Z: A / jump. X: B.',
+    'A or Left Shift: Z trigger. Q: L. W or Right Shift: R. I/J/K/L: camera C buttons.',
+    'With no saves, this European version first opens language settings. Move the hand to Return and press Z to reach file select.',
   ],
 };

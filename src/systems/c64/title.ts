@@ -1,4 +1,4 @@
-import type { BrowserTitle } from '../../web/shell-types.js';
+import type { BrowserTitle, KeyLegendRow } from '../../web/shell-types.js';
 import { C64_DISPLAY_HEIGHT, C64_DISPLAY_WIDTH, c64Timing, type C64TimingId } from './hardware.js';
 import {
   applyC64Controls,
@@ -28,12 +28,37 @@ export interface C64TitleConfig extends Pick<
   keyMap?: Readonly<Record<string, number>>;
   /** Optional custom player adapter for titles with extra UI stats/outcomes. */
   createPlayer?: BrowserTitle['create'];
+  /** Structured keycap legend for the Controls panel. */
+  keyLegend?: readonly KeyLegendRow[];
 }
 
 /** Shared C64 browser wiring; game-specific prose, controls and routes stay in games/. */
 export function c64BrowserTitle(game: C64TitleConfig): BrowserTitle {
   const timing = c64Timing(game.timing ?? 'pal-6569');
   const port = game.joystickPort ?? 2;
+  const keys = [
+    ...new Set([
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'KeyZ',
+      ...Object.keys(game.keyMap ?? {}),
+      ...game.actions.map((action) => action.code),
+    ]),
+  ];
+  const defaultLegend: KeyLegendRow[] = [
+    {
+      keys: ['↑', '↓', '←', '→'],
+      codes: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'],
+      label: 'Joystick',
+    },
+    ...game.actions.map((action) => ({
+      keys: [action.hint ?? action.code],
+      codes: [action.code],
+      label: action.label,
+    })),
+  ];
   return {
     id: game.id,
     title: game.title,
@@ -44,7 +69,7 @@ export function c64BrowserTitle(game: C64TitleConfig): BrowserTitle {
       height: C64_DISPLAY_HEIGHT,
       frameSeconds: timing.frameCycles / timing.cpuHz,
     },
-    ...(game.minimumInputPolls !== undefined ? { minimumInputPolls: game.minimumInputPolls } : {}),
+    minimumInputPolls: game.minimumInputPolls ?? 3,
     ...(game.gamepadShortcut !== undefined ? { gamepadShortcut: game.gamepadShortcut } : {}),
     audioSupported: true,
     audioDescription: 'Approximate SID sound',
@@ -53,6 +78,8 @@ export function c64BrowserTitle(game: C64TitleConfig): BrowserTitle {
     heading: game.heading,
     description: game.description,
     actions: game.actions,
+    keys,
+    keyLegend: game.keyLegend ?? defaultLegend,
     help: game.help,
     example: game.example,
     learn: game.learn,
@@ -65,7 +92,7 @@ export function c64BrowserTitle(game: C64TitleConfig): BrowserTitle {
         ? replay
         : (frame: number) => c64ControlsFromBrowser(input(frame), game.keyMap ?? {});
       const player = new C64Player<C64Controls>(checkpoint as C64Checkpoint, step, controlsAt, {
-        controlAddress: game.controlAddress ?? 0xffff,
+        ...(game.controlAddress !== undefined ? { controlAddress: game.controlAddress } : {}),
         ...(game.logicAddress !== undefined ? { logicAddress: game.logicAddress } : {}),
         applyInput: (bus, controls) => applyC64Controls(bus, controls, port),
       });

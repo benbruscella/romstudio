@@ -40,7 +40,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('c64/bcquest'),
     defaultPort: 4183,
     mediaDirectory: join(repositoryRoot, 'roms/c64/bcquest'),
-    controls: 'Arrows: speed/duck · Space: jump/start · F1: options',
+    controls: 'Arrows: speed/duck · Z: jump/start · Q: options',
   },
   'c64/jmpmanjr': {
     system: 'c64',
@@ -50,7 +50,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('c64/jmpmanjr'),
     defaultPort: 4184,
     mediaDirectory: join(repositoryRoot, 'roms/c64/jmpmanjr'),
-    controls: '1–4: players · 1–8: speed · Arrows: move/climb · Space: jump',
+    controls: '1–4: players · 1–8: speed · Arrows: move/climb · Z: jump',
   },
   'c64/uridium': {
     system: 'c64',
@@ -60,7 +60,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('c64/uridium'),
     defaultPort: 4185,
     mediaDirectory: join(repositoryRoot, 'roms/c64/uridium'),
-    controls: 'Arrows: fly/flip · Space: fire/start · P: pause',
+    controls: 'Arrows: fly/flip · Z: fire/start · P: pause · Q/W: options',
   },
   'c64/beachhead': {
     system: 'c64',
@@ -70,7 +70,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('c64/beachhead'),
     defaultPort: 4187,
     mediaDirectory: join(repositoryRoot, 'roms/c64/beachhead'),
-    controls: 'Arrows: steer/aim · Space: fire/start · F1/F3: options',
+    controls: 'Arrows: steer/aim · Z: fire/start · Q/W: options',
   },
   'c64/goonies': {
     system: 'c64',
@@ -80,7 +80,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('c64/goonies'),
     defaultPort: 4188,
     mediaDirectory: join(repositoryRoot, 'roms/c64/goonies'),
-    controls: 'Arrows: move/climb · Space: jump/start · Return: switch Goonie',
+    controls: 'Arrows: move/climb · Z: jump/start · Enter: switch Goonie',
   },
   'c64/boulderdash': {
     system: 'c64',
@@ -90,7 +90,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('c64/boulderdash'),
     defaultPort: 4189,
     mediaDirectory: join(repositoryRoot, 'roms/c64/boulderdash'),
-    controls: 'Arrows: dig/move · Space: start / grab adjacent · F1/F3: cave/level',
+    controls: 'Enter/Q: menu · Z: start/grab · Arrows: dig/move · W/E: cave/level',
   },
   'c64/caligame': {
     system: 'c64',
@@ -100,7 +100,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('c64/caligame'),
     defaultPort: 4190,
     mediaDirectory: join(repositoryRoot, 'roms/c64/caligame'),
-    controls: 'Space: continue (title & soundtrack study)',
+    controls: 'Z: continue (title & soundtrack study)',
   },
   'c64/elite': {
     system: 'c64',
@@ -112,7 +112,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('c64/elite'),
     defaultPort: 4178,
     mediaDirectory: join(repositoryRoot, 'roms/c64/elite'),
-    controls: 'N: new commander · Space: start/fire · F1: launch · Arrows: joystick',
+    controls: 'N: new commander · Z: start/fire · Q: launch · W/E/R: views · Arrows: flight',
   },
   'nes/smb': {
     system: 'nes',
@@ -122,7 +122,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('nes/smb'),
     defaultPort: 4176,
     mediaDirectory: join(repositoryRoot, 'roms/nes/smb'),
-    controls: 'Arrows: D-pad · Enter: Start · Z/Space: A · X: B',
+    controls: 'Arrows: D-pad · Z: A · X: B · Enter: Start · Tab: Select',
   },
   'nes/smb3': {
     system: 'nes',
@@ -132,7 +132,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('nes/smb3'),
     defaultPort: 4191,
     mediaDirectory: join(repositoryRoot, 'roms/nes/smb3'),
-    controls: 'Arrows: D-pad · Enter: Start · Z/Space: A (Jump) · X: B (Run)',
+    controls: 'Arrows: D-pad · Z: A (Jump) · X: B (Run) · Enter: Start · Tab: Select',
   },
   'nes/tetris': {
     system: 'nes',
@@ -142,7 +142,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('nes/tetris'),
     defaultPort: 4177,
     mediaDirectory: join(repositoryRoot, 'roms/nes/testris'),
-    controls: 'Arrows: D-pad · Enter: Start · Z/Space: A · X: B',
+    controls: 'Arrows: D-pad · Z: A · X: B · Enter: Start · Tab: Select',
   },
   'snes/smw': {
     system: 'snes',
@@ -152,7 +152,8 @@ export const titles = {
     webDirectory: gameBuildDirectory('snes/smw'),
     defaultPort: 4182,
     mediaDirectory: join(repositoryRoot, 'roms/snes/smw'),
-    controls: 'Arrows: D-pad · Space/Z: Jump (B) · X: Spin (A) · A/Shift: Run (Y) · Enter: Start',
+    controls:
+      'Arrows: move · Z: Jump (B) · X: Spin (A) · A/L-Shift: Run (Y) · Q/W: L/R · Enter: Start',
   },
   'snes/alttp': {
     system: 'snes',
@@ -163,7 +164,7 @@ export const titles = {
     defaultPort: 4192,
     mediaDirectory: join(repositoryRoot, 'roms/snes/alttp'),
     controls:
-      'Arrows: move · Space/Z: Sword (B) · X: Action (A) · A/Shift: Item (Y) · Enter: Start',
+      'Arrows: move · Z: Sword (B) · X: Action (A) · A/L-Shift: Item (Y) · S: Map (X) · Enter: Start',
   },
   'snes/dkc': {
     system: 'snes',
@@ -173,8 +174,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('snes/dkc'),
     defaultPort: 4193,
     mediaDirectory: join(repositoryRoot, 'roms/snes/dkc'),
-    controls:
-      'Arrows: move · Space/Z: Jump (B) · A/Shift: Run/Roll (Y) · X: Tag (A) · Enter: Start',
+    controls: 'Arrows: move · Z: Jump (B) · A/L-Shift: Run/Roll (Y) · X: Tag (A) · Enter: Start',
   },
   'n64/sm64': {
     system: 'n64',
@@ -191,7 +191,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('n64/sm64'),
     defaultPort: 4179,
     mediaDirectory: join(repositoryRoot, 'roms/n64/sm64'),
-    controls: 'Arrows: stick · Enter: Start · Space/Z: A · X: B · Shift: Z/R · IJKL: camera',
+    controls: 'Arrows: stick · Z: A · X: B · A/L-Shift: Z · Q/W: L/R · IJKL: C-cam · Enter: Start',
   },
   'n64/dk64': {
     system: 'n64',
@@ -206,7 +206,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('n64/dk64'),
     defaultPort: 4180,
     mediaDirectory: join(repositoryRoot, 'roms/n64/dk64'),
-    controls: 'Arrows: stick · Enter: Start · Space/Z: A · X: B · Shift: Z/R · IJKL: camera',
+    controls: 'Arrows: stick · Z: A · X: B · A/L-Shift: Z · Q/W: L/R · IJKL: C-cam · Enter: Start',
   },
   'n64/quake64': {
     system: 'n64',
@@ -222,7 +222,7 @@ export const titles = {
     defaultPort: 4181,
     mediaDirectory: join(repositoryRoot, 'roms/n64/quake64'),
     controls:
-      'Arrows: stick · Enter: Start · Space/Z: A · X: B · Shift: fire/R · IJKL: move/strafe',
+      'Arrows: stick · Z: A · X: B · A/L-Shift: Fire (Z) · Q/W: L/R · IJKL: C-strafe · Enter: Start',
   },
   'c64/lemmings': {
     system: 'c64',
@@ -234,7 +234,7 @@ export const titles = {
     webDirectory: defaultWebDirectory,
     defaultPort: 4173,
     mediaDirectory: join(repositoryRoot, 'roms/c64/lemmings'),
-    controls: 'Arrow keys: cursor · 8: digger · Space: fire',
+    controls: 'Arrows: cursor · 8: digger · Z: assign · Del×2: nuke',
   },
   'c64/nebulus': {
     system: 'c64',
@@ -246,7 +246,7 @@ export const titles = {
     webDirectory: defaultNebulusWebDirectory,
     defaultPort: 4174,
     mediaDirectory: join(repositoryRoot, 'roms/c64/nebulus'),
-    controls: 'Arrow keys: joystick · Space: fire / jump',
+    controls: 'Arrows: joystick · Z: fire / jump',
   },
 } as const;
 export type TitleId = keyof typeof titles;

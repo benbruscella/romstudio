@@ -1,10 +1,10 @@
 import { BrowserAudio } from '../../../web/audio.js';
 import { sampleN64Gamepad } from '../../../web/gamepad.js';
-import { browserKey } from '../../../web/keyboard.js';
+import { browserKey, isShortcutEvent } from '../../../web/keyboard.js';
 import { deleteSave, loadSave, writeSave } from '../../../web/saves.js';
 import { deskView } from '../../../web/desk/view.js';
 import type { DeskRun, DeskState, DeskStepKind, DeskTarget } from '../../../web/desk/types.js';
-import { n64AudioHeadroomSeconds } from './protocol.js';
+import { n64AcceptedKeys, n64AudioHeadroomSeconds, n64StandardLegend } from './protocol.js';
 import type {
   N64DeskRequest,
   N64ExecutionTier,
@@ -334,20 +334,29 @@ function begin(automatic = false): void {
     canvas.focus();
   }
 }
+let acceptedKeys = new Set<string>(n64AcceptedKeys);
+function setKeyHighlight(code: string, active: boolean): void {
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>(`[data-code="${code}"]`))) {
+    el.classList.toggle('active', active);
+  }
+  for (const btn of Array.from(
+    document.querySelectorAll<HTMLElement>(`#title-actions [data-keycode="${code}"]`),
+  )) {
+    btn.classList.toggle('active', active);
+  }
+}
+function clearKeyHighlights(): void {
+  for (const el of Array.from(
+    document.querySelectorAll<HTMLElement>('.active[data-code], .active[data-keycode]'),
+  )) {
+    el.classList.remove('active');
+  }
+}
 function key(code: string, down: boolean, repeat = false): boolean {
-  if (
-    !running ||
-    !new Set([
-      'ArrowUp',
-      'ArrowDown',
-      'ArrowLeft',
-      'ArrowRight',
-      ...title.actions.map((a) => a.code),
-      'KeyZ',
-    ]).has(code)
-  ) {
+  if (!running || !acceptedKeys.has(code)) {
     return false;
   }
+  setKeyHighlight(code, down);
   if (!repeat) {
     if (down && !audio.active) {
       startSound();
@@ -448,7 +457,10 @@ document.getElementById('clear-save')?.addEventListener('click', () => {
 get('fullscreen').addEventListener('click', () => void get('game').requestFullscreen());
 for (const type of ['keydown', 'keyup'] as const) {
   document.addEventListener(type, (event) => {
-    if (event.target instanceof Element && event.target.closest('input,textarea,select')) {
+    if (
+      (type === 'keydown' && isShortcutEvent(event)) ||
+      (event.target instanceof Element && event.target.closest('input,textarea,select'))
+    ) {
       return;
     }
     if (measure && type === 'keydown' && !event.repeat) {
@@ -480,6 +492,7 @@ window.addEventListener('message', (event) => {
 });
 window.addEventListener('blur', () => {
   held.clear();
+  clearKeyHighlights();
   if (running) {
     input();
   }
@@ -520,6 +533,8 @@ async function start(): Promise<void> {
   if (title.id !== manifest.titleId) {
     throw new Error('N64 title does not match the package.');
   }
+  acceptedKeys = new Set([...n64AcceptedKeys, ...title.actions.map((a) => a.code)]);
+  document.body.dataset.gameKeys = [...acceptedKeys].join(',');
   canvas.width = 320;
   canvas.height = 240;
   try {
@@ -530,7 +545,7 @@ async function start(): Promise<void> {
   }
   canvas.setAttribute('aria-label', title.title + ' game screen');
   get('game').setAttribute('aria-label', title.title + ' game');
-  const touchA = document.querySelector<HTMLElement>('[data-key="Space"]');
+  const touchA = document.querySelector<HTMLElement>('[data-key="KeyZ"]');
   if (touchA) {
     touchA.textContent = 'A';
     touchA.setAttribute('aria-label', 'A button');
@@ -557,7 +572,12 @@ async function start(): Promise<void> {
   for (const action of title.actions) {
     const button = document.createElement('button');
     button.dataset.keycode = action.code;
-    button.textContent = action.label;
+    if (action.hint) {
+      const kbd = document.createElement('kbd');
+      kbd.textContent = action.hint;
+      button.append(kbd);
+    }
+    button.append(document.createTextNode(action.label));
     button.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       button.setPointerCapture(event.pointerId);
@@ -567,6 +587,30 @@ async function start(): Promise<void> {
       button.addEventListener(event, () => key(action.code, false));
     }
     get('title-actions').append(button);
+  }
+  const keyLegend = document.getElementById('key-legend');
+  if (keyLegend) {
+    keyLegend.replaceChildren();
+    for (const row of title.keyLegend ?? n64StandardLegend) {
+      const line = document.createElement('div');
+      line.className = 'key-row';
+      const caps = document.createElement('span');
+      caps.className = 'key-caps';
+      row.keys.forEach((label, index) => {
+        const kbd = document.createElement('kbd');
+        kbd.textContent = label;
+        const code = row.codes[index] ?? row.codes[0];
+        if (code) {
+          kbd.dataset.code = code;
+        }
+        caps.append(kbd);
+      });
+      const text = document.createElement('span');
+      text.className = 'key-label';
+      text.textContent = row.label;
+      line.append(caps, text);
+      keyLegend.append(line);
+    }
   }
   for (const help of title.help) {
     const p = document.createElement('p');
