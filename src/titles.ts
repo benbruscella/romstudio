@@ -40,7 +40,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('c64/bcquest'),
     defaultPort: 4183,
     mediaDirectory: join(repositoryRoot, 'roms/c64/bcquest'),
-    controls: 'Arrows: speed/duck · Z: jump/start · Q: options',
+    controls: '↑: jump · ↓: duck · ←/→: move · Z: start / +←→ speed · Q: options',
   },
   'c64/jmpmanjr': {
     system: 'c64',
@@ -50,7 +50,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('c64/jmpmanjr'),
     defaultPort: 4184,
     mediaDirectory: join(repositoryRoot, 'roms/c64/jmpmanjr'),
-    controls: '1–4: players · 1–8: speed · Arrows: move/climb · Z: jump',
+    controls: '1–4: players · 1–8: speed · Arrows: move/climb · Z+←/→: jump',
   },
   'c64/uridium': {
     system: 'c64',
@@ -60,7 +60,7 @@ export const titles = {
     webDirectory: gameBuildDirectory('c64/uridium'),
     defaultPort: 4185,
     mediaDirectory: join(repositoryRoot, 'roms/c64/uridium'),
-    controls: 'Arrows: fly/flip · Z: fire/start · P: pause · Q/W: options',
+    controls: 'Arrows: fly/flip · Z: fire/start · Esc: pause · Q/W: options',
   },
   'c64/beachhead': {
     system: 'c64',
