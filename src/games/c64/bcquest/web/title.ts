@@ -9,24 +9,24 @@ export const title = c64BrowserTitle({
   goal: 'RESCUE CUTE CHICK',
   heading: 'One wheel. Prehistoric obstacles ahead.',
   description:
-    'Guide Thor on his stone wheel across rocks, craters and rivers. Left/Right changes speed, Down ducks under branches, and Z jumps.',
+    'Press Z to start. Press Up to jump over rocks and potholes, Down to duck under branches, Left/Right to position Thor, and hold Z + Left/Right to slow down or speed up.',
   actions: [
-    { id: 'fire', label: 'Jump / Start', hint: 'Z', code: 'KeyZ', offsets: [1, 2, 3, 4] },
-    { id: 'start', label: 'Options', hint: 'Q', code: 'KeyQ', offsets: [1, 2, 3, 4] },
+    { id: 'start', label: 'Start / Speed', hint: 'Z', code: 'KeyZ', offsets: [1, 2, 3, 4] },
+    { id: 'jump', label: 'Jump', hint: '↑', code: 'ArrowUp', offsets: [1, 2, 3, 4] },
+    { id: 'duck', label: 'Duck', hint: '↓', code: 'ArrowDown', offsets: [1, 2, 3, 4] },
+    { id: 'options', label: 'Options', hint: 'Q', code: 'KeyQ', offsets: [1, 2, 3, 4] },
   ],
   keyLegend: [
-    {
-      keys: ['↑', '↓', '←', '→'],
-      codes: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'],
-      label: 'Speed & Duck',
-    },
-    { keys: ['Z'], codes: ['KeyZ'], label: 'Jump / Start' },
+    { keys: ['↑'], codes: ['ArrowUp'], label: 'Jump' },
+    { keys: ['↓'], codes: ['ArrowDown'], label: 'Duck' },
+    { keys: ['←', '→'], codes: ['ArrowLeft', 'ArrowRight'], label: 'Move Left / Right' },
+    { keys: ['Z'], codes: ['KeyZ'], label: 'Start / Hold + ←→ Speed' },
     { keys: ['Q'], codes: ['KeyQ'], label: 'Options (C64 F1)' },
   ],
   help: [
-    'Z (Fire): jump over rocks and potholes, or start.',
-    'Left / Right: slow down or speed up. Down: duck.',
-    'Q (C64 F1): restart or switch player options.',
+    'Up: jump over rocks, craters and rivers. Down: duck under branches.',
+    'Left / Right: move Thor across the screen. Hold Z + Left / Right: slow down or speed up.',
+    'Z: start game on title screen. Q (C64 F1): options.',
   ],
   example:
     'A recorded sequence rides Thor across the opening course, accelerating, ducking and jumping over early obstacles.',
