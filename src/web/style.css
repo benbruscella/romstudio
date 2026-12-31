@@ -130,6 +130,11 @@ h1 {
   padding: 6px 12px;
   border-radius: 999px;
   font: 600 11.5px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
   color: var(--green);
 }
 .status[data-state='gap'],
@@ -187,11 +192,35 @@ canvas {
   image-rendering: pixelated;
   background: #000;
 }
+canvas[hidden] {
+  display: none;
+}
+canvas.widescreen {
+  aspect-ratio: 16/9;
+}
 canvas.smooth {
   image-rendering: auto;
 }
+.gpu-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+}
+.gpu-controls[hidden] {
+  display: none;
+}
+.gpu-controls button {
+  font: 600 11px/1 var(--mono);
+  padding: 5px 7px;
+  border-radius: 5px;
+}
 .game-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   background: var(--panel);
@@ -210,6 +239,7 @@ canvas.smooth {
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+  margin-right: auto;
 }
 .title-actions button kbd {
   margin-right: 0;
@@ -244,10 +274,10 @@ canvas.smooth {
   border-color: rgba(52, 211, 153, 0.35);
   background: rgba(52, 211, 153, 0.08);
 }
-.game-actions button:first-child {
+.game-actions > button:first-child {
   margin-right: auto;
 }
-.game-actions button:first-child[aria-pressed='true'] {
+.game-actions > button:first-child[aria-pressed='true'] {
   border-color: var(--green);
   color: var(--green);
   background: rgba(52, 211, 153, 0.12);

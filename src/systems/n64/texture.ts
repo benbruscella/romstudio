@@ -134,6 +134,8 @@ export class N64Texture {
    * entries, 3 IA16 entries. With a TLUT on, 4- and 8-bit texels are
    * indices into the palette held in the upper half of TMEM. */
   tlut = 0;
+  /** Monotonically incremented whenever LoadBlock, LoadTile, LoadTLUT or TLUT mode mutates TMEM. */
+  tmemGeneration = 1;
   readonly loads: { tile: number; source: number; bytes: number; dxt: number }[] = [];
 
   constructor(private readonly unsupported: (kind: string, message: string) => never) {}
@@ -240,6 +242,7 @@ export class N64Texture {
     tile.tl = tl;
     tile.sh = sh;
     tile.th = dxt;
+    this.tmemGeneration++;
     this.loads.push({ tile: index, source, bytes: count, dxt });
   }
 
@@ -270,6 +273,7 @@ export class N64Texture {
         this.bytes[(target + bank * 2 + 1) & 4095] = value & 255;
       }
     }
+    this.tmemGeneration++;
     this.loads.push({ tile: index, source, bytes: count * 2, dxt: 0 });
   }
 
@@ -325,6 +329,7 @@ export class N64Texture {
     tile.tl = tl;
     tile.sh = sh;
     tile.th = th;
+    this.tmemGeneration++;
     this.loads.push({
       tile: index,
       source: this.image.address + (top * this.image.width + left) * texelBytes,
@@ -657,6 +662,33 @@ export class N64Texture {
         wc = lower ? fy : 32 - fx;
       return blendThree(a, b, c, wb, wc);
     };
+  }
+
+  /** Play tier (GPU): decodes all reachable texels of tile `index` into an
+   * RGBA8 pixel buffer plus its logical texel dimensions for WebGL2 upload.
+   * Uses the exact same format/TLUT/odd-row bank decoding as the reference RDP. */
+  decodeTileRgba(index: number): { width: number; height: number; pixels: Uint8Array } {
+    const tile = this.tiles[index & 7]!;
+    const limitS = Math.max(0, (tile.sh - tile.sl) >> 2);
+    const limitT = Math.max(0, (tile.th - tile.tl) >> 2);
+    const width = tile.maskS
+      ? Math.max(1, Math.min(1024, 1 << tile.maskS))
+      : Math.max(1, Math.min(1024, limitS + 1));
+    const height = tile.maskT
+      ? Math.max(1, Math.min(1024, 1 << tile.maskT))
+      : Math.max(1, Math.min(1024, limitT + 1));
+    const pixels = new Uint8Array(width * height * 4);
+    let offset = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const packed = this.texel(tile, x, y);
+        pixels[offset++] = (packed >>> 24) & 255;
+        pixels[offset++] = (packed >>> 16) & 255;
+        pixels[offset++] = (packed >>> 8) & 255;
+        pixels[offset++] = packed & 255;
+      }
+    }
+    return { width, height, pixels };
   }
 
   snapshot() {

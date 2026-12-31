@@ -57,6 +57,11 @@ body.embedded {
     height: min(100cqh, calc(100cqw * 3 / 4));
     object-fit: fill;
   }
+  .embedded canvas.widescreen {
+    width: min(100cqw, calc(100cqh * 16 / 9));
+    height: min(100cqh, calc(100cqw * 9 / 16));
+    object-fit: fill;
+  }
 }
 .embedded .game-actions {
   padding: 8px 10px;
@@ -79,10 +84,16 @@ body.embedded {
   display: none;
 }
 .embedded aside > #status {
-  display: inline-flex;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: center;
   margin-bottom: 12px;
-  padding: 5px 10px;
+  padding: 6px 10px;
   font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .embedded .transport button {
   padding: 9px 10px;

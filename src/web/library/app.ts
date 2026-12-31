@@ -134,6 +134,31 @@ try {
     }
   }
 
+  const isTouchDevice = () => window.matchMedia?.('(hover: none), (pointer: coarse)').matches;
+  const previewObserver =
+    typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              const card = entry.target as HTMLElement;
+              const previewImg = card.querySelector<HTMLImageElement>('.card-art-preview');
+              if (!previewImg) {
+                continue;
+              }
+              if (entry.isIntersecting && entry.intersectionRatio >= 0.55) {
+                if (!previewImg.src && previewImg.dataset.previewSrc) {
+                  previewImg.src = previewImg.dataset.previewSrc;
+                }
+                card.classList.add('is-previewing');
+              } else {
+                card.classList.remove('is-previewing');
+              }
+            }
+          },
+          { threshold: [0.2, 0.55] },
+        )
+      : undefined;
+
   function renderGameCard(game: CatalogGame, systemMap: Map<string, System>): HTMLElement {
     const sys = systemMap.get(game.system);
     const primaryHref = game.runnable
@@ -142,6 +167,9 @@ try {
     const card = element('article', undefined, `card game-card sys-${game.system}`);
     if (!game.runnable) {
       card.classList.add('pending');
+    }
+    if (game.preview) {
+      card.classList.add('has-preview');
     }
 
     const media = link('', primaryHref, 'card-media');
@@ -162,22 +190,72 @@ try {
       media.append(symbol);
     }
 
+    if (game.preview) {
+      const previewImg = element('img', undefined, 'card-art-preview');
+      previewImg.dataset.previewSrc = url(game.preview);
+      previewImg.alt = '';
+      previewImg.setAttribute('aria-hidden', 'true');
+      media.append(previewImg);
+
+      const startPreview = () => {
+        if (!previewImg.src && previewImg.dataset.previewSrc) {
+          previewImg.src = previewImg.dataset.previewSrc;
+        }
+        card.classList.add('is-previewing');
+      };
+      const stopPreview = () => {
+        card.classList.remove('is-previewing');
+      };
+      card.addEventListener('pointerenter', (event) => {
+        if (event.pointerType !== 'touch') {
+          startPreview();
+        }
+      });
+      card.addEventListener('pointerleave', (event) => {
+        if (event.pointerType !== 'touch') {
+          stopPreview();
+        }
+      });
+      card.addEventListener('focusin', startPreview);
+      card.addEventListener('focusout', (event) => {
+        if (!card.contains(event.relatedTarget as Node | null)) {
+          stopPreview();
+        }
+      });
+      card.addEventListener('touchstart', startPreview, { passive: true });
+      if (isTouchDevice() && previewObserver) {
+        previewObserver.observe(card);
+      }
+    }
+
+    const sheen = element('div', undefined, 'card-scanlines');
+    sheen.setAttribute('aria-hidden', 'true');
+    media.append(sheen);
+
     const badgeRow = element('div', undefined, 'card-badges');
+    const leftBadges = element('div', undefined, 'card-badges-group');
     const sysPill = element(
       'span',
       systemShort[game.system] ?? game.system.toUpperCase(),
       `sys-pill sys-${game.system}`,
     );
+    leftBadges.append(sysPill);
+    if (game.system === 'n64' && game.runnable) {
+      leftBadges.append(element('span', 'HD 16:9', 'feature-pill'));
+    }
     const statusPill = element(
       'span',
       game.runnable && !game.experimental ? 'Playable' : game.status,
       `status-pill ${game.runnable && !game.experimental ? 'is-ready' : 'is-study'}`,
     );
-    badgeRow.append(sysPill, statusPill);
+    badgeRow.append(leftBadges, statusPill);
     media.append(badgeRow);
 
     if (game.runnable) {
       const overlay = element('div', undefined, 'play-overlay');
+      if (game.preview) {
+        overlay.append(element('span', 'LIVE PREVIEW', 'preview-live-pill'));
+      }
       overlay.append(element('span', `▶ ${playLabel(game)}`, 'play-overlay-pill'));
       media.append(overlay);
     }
@@ -189,8 +267,22 @@ try {
     body.append(titleEl, subtitle);
 
     if (game.controls) {
-      const controls = element('p', game.controls, 'card-controls');
+      const controls = element('div', undefined, 'card-controls');
       controls.title = game.controls;
+      const parts = game.controls.split(' · ').slice(0, 4);
+      for (const part of parts) {
+        const colon = part.indexOf(':');
+        const chip = element('span', undefined, 'control-chip');
+        if (colon > 0) {
+          chip.append(
+            element('kbd', part.slice(0, colon).trim()),
+            document.createTextNode(part.slice(colon + 1).trim()),
+          );
+        } else {
+          chip.textContent = part;
+        }
+        controls.append(chip);
+      }
       body.append(controls);
     }
 

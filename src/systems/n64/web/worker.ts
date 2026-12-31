@@ -7,6 +7,8 @@ import { clearN64Trace, compactN64Checkpoint, type N64Checkpoint } from '../chec
 import { describeTick, n64DeskInspectPixel, n64DeskRead, n64DeskState } from './desk.js';
 import type { DeskCheckpoint } from '../../../web/desk/types.js';
 import type { N64RouteEvent } from '../input.js';
+import type { GpuFrame } from '../gpu-stream.js';
+import type { Fast3dGpuOptions } from '../fast3d.js';
 import { n64Pacing } from './protocol.js';
 import type {
   N64DeskRequest,
@@ -96,9 +98,10 @@ function recordDeskCheckpoint(label: string): void {
     deskHistory.shift();
   }
 }
-// Play tier: a parallel worker draws streamed graphics tasks. At most two
-// tasks may wait for drawing, which keeps machine time tied to real frames.
-// Each task goes to every band worker; a task is drawn when all bands reply.
+// Play tier: either WebGL2 GPU geometry streaming to the page thread (`useGpu`),
+// or parallel software RDP band workers.
+let useGpu = false;
+const gpuOptions: Fast3dGpuOptions = { widescreen: false };
 let rdp: Worker[] = [],
   rdpWorkers = 0,
   generation = 0,
@@ -139,6 +142,13 @@ function send(message: N64WorkerReply): void {
   const transfer: Transferable[] = [];
   if ('pixels' in message && message.pixels) {
     transfer.push(message.pixels.buffer as ArrayBuffer);
+  }
+  if ('gpuFrame' in message && message.gpuFrame) {
+    transfer.push(
+      message.gpuFrame.commands.buffer as ArrayBuffer,
+      message.gpuFrame.vertices.buffer as ArrayBuffer,
+      message.gpuFrame.bytes.buffer as ArrayBuffer,
+    );
   }
   if ('audio' in message) {
     transfer.push(message.audio.buffer as ArrayBuffer);
@@ -207,14 +217,46 @@ function reset(): void {
     height: assets.launch.height,
   });
 }
-/** Start (or return to) the play tier from the machine's current state. The
- * RDP worker receives a fresh copy of RDRAM and the display state. */
+/** Start (or return to) the play tier from the machine's current state. In GPU
+ * mode, geometry streams directly to WebGL2; in software mode, RDP band workers
+ * receive a fresh copy of RDRAM and the display state. */
 function enterPlayTier(): void {
   if (!player || !assets) {
     return;
   }
   generation++;
   clearDrawing();
+  if (assets.blocks) {
+    player.enableBlocks(assets.blocks);
+  }
+  if (useGpu) {
+    player.enablePlayTierGpu((gpuFrame) => {
+      let marks: N64InputMark[] | undefined;
+      if (gpuFrame.fullSync && waiting.length && player) {
+        const polls = player.controls.polls,
+          at = stamp();
+        marks = waiting
+          .filter((w) => polls > w.polls)
+          .map((w) => ({ ...w.mark, produced: at, drawn: at }));
+        waiting = waiting.filter((w) => polls <= w.polls);
+      }
+      if (marks?.length && measuring) {
+        timing.marks.push(...marks);
+      }
+      if (gpuFrame.fullSync) {
+        frameDrawn();
+      }
+      update(
+        undefined,
+        gpuFrame.fullSync ? player!.system.ticks : undefined,
+        player!.system.memory.display.colorImage.width,
+        assets?.launch.height,
+        gpuFrame,
+      );
+    }, gpuOptions);
+    tier = 'play';
+    return;
+  }
   {
     const height = assets.launch.height,
       display = player.system.memory.display.snapshot(),
@@ -239,9 +281,6 @@ function enterPlayTier(): void {
       };
       worker.postMessage(request, [ram.buffer]);
     });
-    if (assets.blocks) {
-      player.enableBlocks(assets.blocks);
-    }
     player.enablePlayTier((frame) => {
       inFlight++;
       // The first finished frame after a poll sampled a measured key press.
@@ -413,13 +452,20 @@ function frameDrawn(): void {
   }
   previousFrame = now;
 }
-function update(pixels?: Uint8Array, frameTicks?: number, width?: number, height?: number): void {
+function update(
+  pixels?: Uint8Array,
+  frameTicks?: number,
+  width?: number,
+  height?: number,
+  gpuFrame?: GpuFrame,
+): void {
   if (!player) {
     return;
   }
   send({
     type: 'update',
     ...(pixels ? { pixels } : {}),
+    ...(gpuFrame ? { gpuFrame } : {}),
     ...(width !== undefined ? { width } : {}),
     ...(height !== undefined ? { height } : {}),
     ...(frameTicks !== undefined ? { frameTicks } : {}),
@@ -491,7 +537,7 @@ function pump(): void {
     return;
   }
   const streaming = tier === 'play';
-  if (streaming && inFlight >= maxInFlight) {
+  if (streaming && !useGpu && inFlight >= maxInFlight) {
     stalledSince ||= performance.now();
     // The RDP worker's next reply schedules more machine time.
     return;
@@ -544,10 +590,21 @@ port.onmessage = (event) => {
   try {
     if (message.type === 'load') {
       rdpWorkers = message.rdpWorkers ?? 0;
+      useGpu = Boolean(message.gpu);
+      gpuOptions.widescreen = Boolean(message.widescreen);
       savedEeprom = message.save ? message.save.slice() : undefined;
       void load(message.base, message.tier).catch((error) =>
         send({ type: 'error', detail: (error as Error).message }),
       );
+    } else if (message.type === 'gpu-config') {
+      const nextGpu = message.renderer === 'gpu';
+      gpuOptions.widescreen = message.widescreen;
+      if (nextGpu !== useGpu) {
+        useGpu = nextGpu;
+        if (tier === 'play' && player && assets && !desk) {
+          enterPlayTier();
+        }
+      }
     } else if (message.type === 'reset') {
       reset();
     } else if (message.type === 'clear-save') {

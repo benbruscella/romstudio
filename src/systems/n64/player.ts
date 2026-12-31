@@ -13,10 +13,12 @@ import {
   f3dexNonMicrocode,
   f3dlpRejMicrocode,
   f3dex2Microcode,
+  type Fast3dGpuOptions,
 } from './fast3d.js';
 import { AspMainTasks } from './aspmain.js';
 import { NAspMainTasks } from './n-aspmain.js';
 import { RdpStreamSink, type RdpFrame } from './rdp-stream.js';
+import { GpuStreamSink, type GpuFrame } from './gpu-stream.js';
 
 export interface N64PlayerGap {
   kind: string;
@@ -108,6 +110,27 @@ export class N64Player {
       nAudio = new NAspMainTasks(memory.ram.bytes, this.system.rsp.vector);
     // OSTask type: 1 graphics (Fast3D / F3DEX / F3DEX2), 2 audio (aspMain / n_aspMain). Each
     // declines tasks it does not recognize, which then run the original microcode.
+    this.system.enableTaskHandler((dmem) => {
+      const type = dmem.getUint32(0xfc0, false);
+      if (type === 1) {
+        return graphics.run(dmem) || f3dexNon.run(dmem) || f3dlpRej.run(dmem) || f3dex2.start(dmem);
+      }
+      return type === 2 && (audio.run(dmem) || nAudio.run(dmem));
+    });
+    return graphics;
+  }
+
+  /** Play tier (GPU): stream sub-pixel triangle geometry and RDP state commands
+   * directly to the WebGL2 hardware renderer on the page thread. */
+  enablePlayTierGpu(stream: (frame: GpuFrame) => void, gpuOptions: Fast3dGpuOptions): Fast3dTasks {
+    const memory = this.system.memory,
+      sink = new GpuStreamSink(memory.ram.bytes, memory.display, stream);
+    const graphics = new Fast3dTasks(memory.ram.bytes, sink, fast3dMicrocode, gpuOptions),
+      f3dexNon = new Fast3dTasks(memory.ram.bytes, sink, f3dexNonMicrocode, gpuOptions),
+      f3dlpRej = new Fast3dTasks(memory.ram.bytes, sink, f3dlpRejMicrocode, gpuOptions),
+      f3dex2 = new Fast3dTasks(memory.ram.bytes, sink, f3dex2Microcode, gpuOptions),
+      audio = new AspMainTasks(memory.ram.bytes, this.system.rsp.vector),
+      nAudio = new NAspMainTasks(memory.ram.bytes, this.system.rsp.vector);
     this.system.enableTaskHandler((dmem) => {
       const type = dmem.getUint32(0xfc0, false);
       if (type === 1) {
