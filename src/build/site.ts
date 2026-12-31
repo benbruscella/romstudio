@@ -5,6 +5,7 @@ import { Diagnostic, sha256 } from '../core.js';
 import { readBounded } from '../files.js';
 import { repositoryRoot, siteDirectory, gameBuildDirectory } from '../paths.js';
 import { gameLearning } from './learn.js';
+import { gamePreviewGif } from './previews.js';
 import { titles, requiredReleaseGames, type TitleId } from '../titles.js';
 import { gameDelivery, requireReadyGames } from './delivery.js';
 import { deliveredOnSite, gameSources } from '../game-library.js';
@@ -21,6 +22,8 @@ export interface CatalogGame {
   /** Checked structured routines (issue #10), shown in Learn beside the code explorer. */
   structuredRoutines?: string;
   image?: string;
+  /** Animated looping gameplay preview GIF for hover / touch on home page tiles. */
+  preview?: string;
   controls?: string;
   exportId?: string;
   learning: string;
@@ -194,6 +197,14 @@ export async function buildSite(
         if (runtime) {
           await put(prefix + 'manifest.json', manifestBytes);
         }
+        let previewAsset: string | undefined;
+        if (runtime) {
+          const gif = await gamePreviewGif(recipe.system, id, source, manifest.exportId);
+          if (gif) {
+            previewAsset = `previews/${recipe.system}-${id}.gif`;
+            await put(previewAsset, gif);
+          }
+        }
         Object.assign(game, {
           runnable: runtime,
           experimental: delivery.experimental,
@@ -208,6 +219,7 @@ export async function buildSite(
           ...(manifest.files['reference-final.png']
             ? { image: prefix + 'reference-final.png' }
             : {}),
+          ...(previewAsset ? { preview: previewAsset } : {}),
           exportId: manifest.exportId,
         });
       } catch (error) {

@@ -458,41 +458,69 @@ h1 {
 }
 
 .card {
+  --card-accent: var(--accent);
+  --card-glow: rgba(52, 211, 153, 0.22);
+  position: relative;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: linear-gradient(180deg, #141a29 0%, #0f1420 100%);
   overflow: hidden;
   box-shadow: var(--shadow-card);
   transition:
-    transform 0.18s ease,
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    background 0.18s ease;
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease,
+    box-shadow 0.22s ease,
+    background 0.2s ease;
 }
 
-.game-card:hover {
-  transform: translateY(-4px);
-  border-color: var(--line-strong);
-  background: var(--surface-hover);
-  box-shadow: var(--shadow-hover);
+.card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 5;
+  background: linear-gradient(90deg, transparent, var(--card-accent), transparent);
+  opacity: 0.45;
+  transition: opacity 0.2s ease;
 }
 
-.game-card.sys-n64:hover {
-  border-color: rgba(96, 165, 250, 0.5);
+.game-card.sys-n64 {
+  --card-accent: var(--sys-n64);
+  --card-glow: rgba(96, 165, 250, 0.26);
 }
 
-.game-card.sys-snes:hover {
-  border-color: rgba(251, 191, 36, 0.5);
+.game-card.sys-snes {
+  --card-accent: var(--sys-snes);
+  --card-glow: rgba(251, 191, 36, 0.24);
 }
 
-.game-card.sys-nes:hover {
-  border-color: rgba(248, 113, 113, 0.5);
+.game-card.sys-nes {
+  --card-accent: var(--sys-nes);
+  --card-glow: rgba(248, 113, 113, 0.24);
 }
 
-.game-card.sys-c64:hover {
-  border-color: rgba(192, 132, 252, 0.5);
+.game-card.sys-c64 {
+  --card-accent: var(--sys-c64);
+  --card-glow: rgba(192, 132, 252, 0.26);
+}
+
+.game-card:hover,
+.game-card.is-previewing {
+  transform: translateY(-5px);
+  border-color: color-mix(in srgb, var(--card-accent) 55%, rgba(255, 255, 255, 0.16));
+  background: linear-gradient(180deg, #192235 0%, #121826 100%);
+  box-shadow:
+    0 20px 44px rgba(0, 0, 0, 0.6),
+    0 0 28px -6px var(--card-glow);
+}
+
+.game-card:hover::before,
+.game-card.is-previewing::before {
+  opacity: 1;
 }
 
 .pending {
@@ -505,38 +533,101 @@ h1 {
   align-items: center;
   justify-content: center;
   aspect-ratio: 16 / 10;
-  background: #06080d;
+  background: #05070c;
   overflow: hidden;
   border-bottom: 1px solid var(--line);
 }
 
-.card-art-bg {
+.card-media::after {
+  content: '';
   position: absolute;
-  inset: -12%;
-  width: 124%;
-  height: 124%;
-  object-fit: cover;
-  filter: blur(22px) brightness(0.45) saturate(1.25);
-  transform: scale(1.06);
+  inset: 0;
+  z-index: 2;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 8, 14, 0.34) 0%,
+    rgba(6, 8, 14, 0) 28%,
+    rgba(6, 8, 14, 0) 62%,
+    rgba(12, 16, 26, 0.85) 100%
+  );
   pointer-events: none;
 }
 
-.card-art-fg {
+.card-art-bg {
+  position: absolute;
+  inset: -14%;
+  width: 128%;
+  height: 128%;
+  object-fit: cover;
+  filter: blur(26px) brightness(0.5) saturate(1.45);
+  transform: scale(1.08);
+  pointer-events: none;
+  transition:
+    filter 0.3s ease,
+    transform 0.35s ease;
+}
+
+.game-card:hover .card-art-bg,
+.game-card.is-previewing .card-art-bg {
+  filter: blur(24px) brightness(0.62) saturate(1.7);
+  transform: scale(1.14);
+}
+
+.card-art-fg,
+.card-art-preview {
   position: relative;
   z-index: 1;
   width: 100%;
   height: 100%;
   object-fit: contain;
   image-rendering: pixelated;
-  transition: transform 0.25s ease;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease;
 }
 
-.game-card.sys-n64 .card-art-fg {
+.card-art-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.game-card.sys-n64 .card-art-fg,
+.game-card.sys-n64 .card-art-preview {
   image-rendering: auto;
 }
 
-.game-card:hover .card-art-fg {
-  transform: scale(1.035);
+.game-card:hover .card-art-fg,
+.game-card.is-previewing .card-art-fg {
+  transform: scale(1.045);
+}
+
+.game-card.is-previewing .card-art-preview {
+  opacity: 1;
+  transform: scale(1.045);
+}
+
+.card-scanlines {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.03) 0px,
+    rgba(255, 255, 255, 0.03) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.game-card:hover .card-scanlines,
+.game-card.is-previewing .card-scanlines {
+  opacity: 1;
 }
 
 .card-badges {
@@ -544,12 +635,33 @@ h1 {
   top: 10px;
   left: 10px;
   right: 10px;
-  z-index: 3;
+  z-index: 4;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   pointer-events: none;
+}
+
+.card-badges-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.feature-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font: 700 10px/1 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #dbeafe;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.42), rgba(52, 211, 153, 0.32));
+  border: 1px solid rgba(147, 197, 253, 0.5);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .sys-pill {
@@ -618,35 +730,76 @@ h1 {
 
 .play-overlay {
   position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  background: rgba(6, 8, 13, 0.44);
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   opacity: 0;
-  transition: opacity 0.18s ease;
+  transform: translateY(4px);
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+  pointer-events: none;
 }
 
 .game-card:hover .play-overlay,
+.game-card.is-previewing .play-overlay,
 .card-media:focus-visible .play-overlay {
   opacity: 1;
+  transform: translateY(0);
+}
+
+.preview-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: rgba(9, 11, 16, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font: 700 9.5px/1 var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--ink);
+}
+
+.preview-live-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f43f5e;
+  box-shadow: 0 0 8px #f43f5e;
+  animation: pulse-live 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse-live {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
 }
 
 .play-overlay-pill {
-  padding: 10px 20px;
+  margin-left: auto;
+  padding: 7px 14px;
   border-radius: 999px;
   background: var(--accent);
   color: var(--accent-ink);
-  font-size: 13.5px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: -0.01em;
-  box-shadow: 0 8px 24px rgba(52, 211, 153, 0.35);
-  transform: translateY(4px);
-  transition: transform 0.18s ease;
-}
-
-.game-card:hover .play-overlay-pill {
-  transform: translateY(0);
+  box-shadow: 0 8px 22px rgba(52, 211, 153, 0.4);
 }
 
 .symbol {
@@ -683,13 +836,38 @@ h1 {
 }
 
 .card-controls {
-  margin: 10px 0 0;
-  font-size: 12px;
-  line-height: 1.45;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 11px 0 0;
+}
+
+.control-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px 3px 4px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 11px;
+  line-height: 1.2;
   color: var(--muted);
+  max-width: 100%;
+}
+
+.control-chip kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom-width: 2px;
+  font: 700 10px/1 var(--mono);
+  color: var(--ink);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .card-actions {

@@ -2,6 +2,7 @@ import type { N64Input, N64RouteEvent } from '../input.js';
 import type { N64PlayerGap } from '../player.js';
 import type { N64Display } from '../display.js';
 import type { RdpFrame } from '../rdp-stream.js';
+import type { GpuFrame } from '../gpu-stream.js';
 import type { DeskStepKind } from '../../../web/desk/types.js';
 
 /** Real-time pacing of the machine worker, shared with the page so the audio
@@ -29,8 +30,18 @@ export const n64AudioHeadroomSeconds =
 export type N64ExecutionTier = 'play' | 'reference';
 
 export type N64WorkerRequest =
-  /** `rdpWorkers`: play tier band workers (default chosen from the host). */
-  | { type: 'load'; base: string; tier: N64ExecutionTier; rdpWorkers?: number; save?: Uint8Array }
+  /** `rdpWorkers`: play tier band workers (default chosen from the host).
+   * `gpu`: when true, stream GPU geometry packets directly to WebGL2 instead of CPU band workers. */
+  | {
+      type: 'load';
+      base: string;
+      tier: N64ExecutionTier;
+      rdpWorkers?: number;
+      save?: Uint8Array;
+      gpu?: boolean;
+      widescreen?: boolean;
+    }
+  | { type: 'gpu-config'; renderer: 'gpu' | 'software'; widescreen: boolean }
   | { type: 'input'; input: N64Input; mark?: number }
   | { type: 'play' }
   | { type: 'pause' }
@@ -67,6 +78,7 @@ export type N64WorkerReply =
   | {
       type: 'update';
       pixels?: Uint8Array;
+      gpuFrame?: GpuFrame;
       width?: number;
       height?: number;
       /** Play tier: guest ticks when this picture's task was produced. */

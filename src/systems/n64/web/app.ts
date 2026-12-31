@@ -5,6 +5,12 @@ import { deleteSave, loadSave, writeSave } from '../../../web/saves.js';
 import { deskView } from '../../../web/desk/view.js';
 import type { DeskRun, DeskState, DeskStepKind, DeskTarget } from '../../../web/desk/types.js';
 import { n64AcceptedKeys, n64AudioHeadroomSeconds, n64StandardLegend } from './protocol.js';
+import {
+  defaultGpuSettings,
+  type GpuDisplaySettings,
+  type GpuTextureFilter,
+} from '../gpu-rdp-state.js';
+import { N64GpuRenderer } from './gpu-rdp.js';
 import type {
   N64DeskRequest,
   N64ExecutionTier,
@@ -22,6 +28,7 @@ const get = <T extends HTMLElement = HTMLElement>(id: string): T => {
   return element as T;
 };
 const canvas = get<HTMLCanvasElement>('screen'),
+  gpuCanvas = document.getElementById('screen-gpu') as HTMLCanvasElement | null,
   context = canvas.getContext('2d');
 if (!context) {
   throw new Error('Canvas is unavailable.');
@@ -33,6 +40,7 @@ const status = get('status'),
   held = new Set<string>();
 let worker: Worker | undefined,
   title: N64WebTitle,
+  gpuRenderer: N64GpuRenderer | undefined,
   ready = false,
   started = false,
   running = false,
@@ -40,6 +48,86 @@ let worker: Worker | undefined,
   smoothDisplay = true,
   restart = false,
   saveKey = '';
+const gpuSettings: GpuDisplaySettings = { ...defaultGpuSettings };
+
+function activeCanvas(): HTMLCanvasElement {
+  return gpuCanvas && !gpuCanvas.hidden ? gpuCanvas : canvas;
+}
+
+function isGpuActive(): boolean {
+  return Boolean(gpuRenderer && gpuCanvas && gpuSettings.renderer === 'gpu' && !deskActive);
+}
+
+function saveGpuSettings(): void {
+  try {
+    localStorage.setItem('romstudio-n64-gpu', JSON.stringify(gpuSettings));
+  } catch {
+    // Storage may be unavailable in sandboxed contexts.
+  }
+}
+
+function syncGpuUi(): void {
+  const gpuControls = document.getElementById('gpu-controls');
+  const displayFilter = document.getElementById('display-filter');
+  const gpuToggle = document.getElementById('gpu-toggle') as HTMLButtonElement | null;
+  const gpuAspect = document.getElementById('gpu-aspect') as HTMLButtonElement | null;
+  const gpuScale = document.getElementById('gpu-scale') as HTMLButtonElement | null;
+  const gpuFilter = document.getElementById('gpu-filter') as HTMLButtonElement | null;
+  const gpuMode = isGpuActive();
+
+  if (gpuCanvas) {
+    gpuCanvas.hidden = !gpuMode;
+    gpuCanvas.classList.toggle('widescreen', gpuSettings.widescreen);
+    gpuCanvas.classList.add('smooth');
+    gpuCanvas.dataset.renderer = gpuMode ? 'webgl2' : 'software';
+    gpuCanvas.dataset.scale = String(gpuSettings.scale);
+    gpuCanvas.dataset.widescreen = String(gpuSettings.widescreen);
+  }
+  canvas.hidden = gpuMode;
+
+  if (gpuControls) {
+    gpuControls.hidden = !gpuRenderer || deskActive;
+  }
+  if (displayFilter) {
+    displayFilter.hidden = gpuMode;
+  }
+  if (gpuToggle) {
+    gpuToggle.textContent = gpuSettings.renderer === 'gpu' ? 'GPU' : 'SW';
+    gpuToggle.setAttribute('aria-pressed', String(gpuSettings.renderer === 'gpu'));
+  }
+  if (gpuAspect) {
+    gpuAspect.textContent = gpuSettings.widescreen ? '16:9' : '4:3';
+    gpuAspect.setAttribute('aria-pressed', String(gpuSettings.widescreen));
+    gpuAspect.disabled = gpuSettings.renderer !== 'gpu';
+  }
+  if (gpuScale) {
+    gpuScale.textContent = `${gpuSettings.scale}× HD`;
+    gpuScale.setAttribute('aria-pressed', String(gpuSettings.scale > 1));
+    gpuScale.disabled = gpuSettings.renderer !== 'gpu';
+  }
+  if (gpuFilter) {
+    gpuFilter.textContent =
+      gpuSettings.filter === 'n64-3pt'
+        ? 'N64 3-Pt'
+        : gpuSettings.filter === 'smooth'
+          ? 'Smooth'
+          : 'Crisp';
+    gpuFilter.disabled = gpuSettings.renderer !== 'gpu';
+  }
+}
+
+function applyGpuSettings(persist = true): void {
+  gpuRenderer?.updateSettings(gpuSettings);
+  syncGpuUi();
+  if (persist) {
+    saveGpuSettings();
+  }
+  post({
+    type: 'gpu-config',
+    renderer: gpuRenderer ? gpuSettings.renderer : 'software',
+    widescreen: gpuSettings.widescreen,
+  });
+}
 
 function applyDisplayFilter(smooth: boolean, persist = true): void {
   smoothDisplay = smooth;
@@ -104,6 +192,7 @@ const deskTarget: DeskTarget = {
     running = false;
     held.clear();
     audio.stop();
+    syncGpuUi();
     pause.textContent = 'Resume';
     pause.disabled = true;
     status.textContent = 'ROM Desk';
@@ -113,6 +202,7 @@ const deskTarget: DeskTarget = {
   async close() {
     await deskCall({ op: 'close' });
     deskActive = false;
+    syncGpuUi();
     started = running = true;
     pause.textContent = 'Pause';
     pause.disabled = false;
@@ -331,7 +421,7 @@ function begin(automatic = false): void {
   }
   post({ type: 'play' });
   if (!automatic) {
-    canvas.focus();
+    activeCanvas().focus();
   }
 }
 let acceptedKeys = new Set<string>(n64AcceptedKeys);
@@ -436,7 +526,42 @@ document.addEventListener('pointerdown', (event) => {
 });
 document.getElementById('display-filter')?.addEventListener('click', () => {
   applyDisplayFilter(!smoothDisplay);
-  canvas.focus();
+  activeCanvas().focus();
+});
+document.getElementById('gpu-toggle')?.addEventListener('click', () => {
+  if (!gpuRenderer) {
+    return;
+  }
+  gpuSettings.renderer = gpuSettings.renderer === 'gpu' ? 'software' : 'gpu';
+  applyGpuSettings();
+  activeCanvas().focus();
+});
+document.getElementById('gpu-aspect')?.addEventListener('click', () => {
+  if (!gpuRenderer) {
+    return;
+  }
+  gpuSettings.widescreen = !gpuSettings.widescreen;
+  applyGpuSettings();
+  activeCanvas().focus();
+});
+document.getElementById('gpu-scale')?.addEventListener('click', () => {
+  if (!gpuRenderer) {
+    return;
+  }
+  const order: (1 | 2 | 3 | 4)[] = [1, 2, 3, 4];
+  const next = order[(order.indexOf(gpuSettings.scale) + 1) % order.length]!;
+  gpuSettings.scale = next;
+  applyGpuSettings();
+  activeCanvas().focus();
+});
+document.getElementById('gpu-filter')?.addEventListener('click', () => {
+  if (!gpuRenderer) {
+    return;
+  }
+  const order: GpuTextureFilter[] = ['n64-3pt', 'smooth', 'crisp'];
+  gpuSettings.filter = order[(order.indexOf(gpuSettings.filter) + 1) % order.length]!;
+  applyGpuSettings();
+  activeCanvas().focus();
 });
 document.getElementById('clear-save')?.addEventListener('click', () => {
   if (!saveKey || !ready) {
@@ -504,6 +629,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => {
   audio.stop();
+  gpuRenderer?.dispose();
   worker?.terminate();
 });
 function animate(): void {
@@ -668,6 +794,8 @@ async function start(): Promise<void> {
       ready = true;
       rdramRegion.size = message.ramBytes;
       draw(message.pixels, message.width, message.height);
+      gpuRenderer?.init(message.ramBytes, message.width, message.height);
+      syncGpuUi();
       play.disabled = false;
       const automatic = !restart;
       restart = false;
@@ -681,7 +809,17 @@ async function start(): Promise<void> {
       }
     } else {
       const marks = message.timing?.marks ?? [];
-      if (message.pixels) {
+      if (message.gpuFrame && gpuRenderer && isGpuActive()) {
+        const presented = gpuRenderer.render(message.gpuFrame);
+        if (presented) {
+          measure?.arrived.push(epoch());
+          if (measure) {
+            const at = epoch();
+            measure.presented.push(at);
+            measure.inputs.push(...marks.map((mark) => ({ ...mark, presented: at })));
+          }
+        }
+      } else if (message.pixels) {
         measure?.arrived.push(epoch());
         if (presentImmediately) {
           pendingMarks.push(...marks);
@@ -724,7 +862,12 @@ async function start(): Promise<void> {
           `${message.gap.detail} (${message.gap.kind}, CPU $${message.gap.pc.toString(16).toUpperCase()})`,
         );
       } else if (running) {
-        status.textContent = message.fps ? `Playing · ${message.fps.toFixed(1)} fps` : 'Playing…';
+        const modeTag = isGpuActive()
+          ? ` · GPU ${gpuSettings.scale}× ${gpuSettings.widescreen ? '16:9' : '4:3'}`
+          : '';
+        status.textContent = message.fps
+          ? `Playing · ${message.fps.toFixed(1)} fps${modeTag}`
+          : 'Playing…';
       }
       canvas.dataset.inputPolls = String(message.polls);
       canvas.dataset.fullSyncs = String(message.fullSyncs);
@@ -736,18 +879,72 @@ async function start(): Promise<void> {
   const tier: N64ExecutionTier =
     new URLSearchParams(location.search).get('tier') === 'reference' ? 'reference' : 'play';
   canvas.dataset.tier = tier;
+  // Load persisted GPU settings with URL query overrides (?renderer, ?widescreen, ?scale, ?filter).
+  try {
+    const raw = localStorage.getItem('romstudio-n64-gpu');
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<GpuDisplaySettings>;
+      if (parsed.renderer === 'gpu' || parsed.renderer === 'software') {
+        gpuSettings.renderer = parsed.renderer;
+      }
+      if (parsed.scale === 1 || parsed.scale === 2 || parsed.scale === 3 || parsed.scale === 4) {
+        gpuSettings.scale = parsed.scale;
+      }
+      if (typeof parsed.widescreen === 'boolean') {
+        gpuSettings.widescreen = parsed.widescreen;
+      }
+      if (parsed.filter === 'n64-3pt' || parsed.filter === 'smooth' || parsed.filter === 'crisp') {
+        gpuSettings.filter = parsed.filter;
+      }
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  const rendererParam = search.get('renderer');
+  if (rendererParam === 'software' || rendererParam === 'gpu') {
+    gpuSettings.renderer = rendererParam;
+  }
+  const widescreenParam = search.get('widescreen');
+  if (widescreenParam === '0' || widescreenParam === 'false') {
+    gpuSettings.widescreen = false;
+  } else if (widescreenParam === '1' || widescreenParam === 'true') {
+    gpuSettings.widescreen = true;
+  }
+  const scaleParam = Number(search.get('scale'));
+  if (scaleParam === 1 || scaleParam === 2 || scaleParam === 3 || scaleParam === 4) {
+    gpuSettings.scale = scaleParam;
+  }
+  const filterParam = search.get('filter');
+  if (filterParam === 'n64-3pt' || filterParam === 'smooth' || filterParam === 'crisp') {
+    gpuSettings.filter = filterParam;
+  }
+  // ?rdp=N explicitly requests CPU band-workers for software measurement runs.
+  const rdpWorkers = Number(search.get('rdp'));
+  if (tier === 'reference' || (rdpWorkers >= 1 && rdpWorkers <= 8)) {
+    gpuSettings.renderer = 'software';
+  }
+  if (tier === 'play' && gpuCanvas) {
+    try {
+      gpuRenderer = new N64GpuRenderer(gpuCanvas, gpuSettings);
+      gpuCanvas.setAttribute('aria-label', title.title + ' game screen (HD GPU)');
+    } catch {
+      gpuRenderer = undefined;
+      gpuSettings.renderer = 'software';
+    }
+  }
+  syncGpuUi();
   saveKey = `n64/${manifest.titleId}/eeprom`;
   const persistedSave = !measure && tier === 'play' ? await loadSave(saveKey) : undefined;
   const clearSaveButton = document.getElementById('clear-save');
   if (clearSaveButton) {
     clearSaveButton.hidden = !persistedSave;
   }
-  // ?rdp=N chooses the number of play tier band workers, for measurement.
-  const rdpWorkers = Number(new URLSearchParams(location.search).get('rdp'));
   post({
     type: 'load',
     base: base.href,
     tier,
+    gpu: Boolean(gpuRenderer && gpuSettings.renderer === 'gpu'),
+    widescreen: gpuSettings.widescreen,
     ...(persistedSave ? { save: persistedSave } : {}),
     ...(rdpWorkers >= 1 && rdpWorkers <= 8 ? { rdpWorkers: Math.floor(rdpWorkers) } : {}),
   });

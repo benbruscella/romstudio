@@ -1,5 +1,13 @@
 import type { N64Display } from './display.js';
 import type { RdpPlane, RdpTriangle } from './rdp-triangle.js';
+import {
+  GPU_TRI_DEPTH,
+  GPU_TRI_PERSPECTIVE,
+  GPU_TRI_PROJECTION_3D,
+  GPU_TRI_SHADE,
+  GPU_TRI_TEXTURE,
+  type GpuTriangleVertex,
+} from './gpu-stream.js';
 
 /**
  * Play tier: a high-level implementation of the Fast3D graphics microcode.
@@ -159,8 +167,22 @@ function fromF3dex2Geometry(bits: number): number {
 export interface RdpSink {
   command(high: number, low: number, secondHigh: number, secondLow: number): void;
   triangle(triangle: RdpTriangle): void;
+  /** Optional GPU fast path: receives sub-pixel floating-point triangle vertices directly. */
+  gpuTriangle?(
+    tile: number,
+    flags: number,
+    v0: GpuTriangleVertex,
+    v1: GpuTriangleVertex,
+    v2: GpuTriangleVertex,
+  ): void;
   load(address: number, bytes: number): void;
   finish(): void;
+}
+
+/** Dynamic Play-tier GPU options shared across microcode interpreters. */
+export interface Fast3dGpuOptions {
+  /** When true, widen 3D perspective projections to true 16:9 (4/3 wider horizontal FOV). */
+  widescreen: boolean;
 }
 
 /** Draws synchronously on the display that shares the machine's RDRAM. */
@@ -183,7 +205,17 @@ class TextureLoad {
   ) {}
 }
 
-type RdpOperation = RdpTriangle | TextureLoad | readonly number[];
+class GpuTriangleOp {
+  constructor(
+    readonly tile: number,
+    readonly flags: number,
+    readonly v0: GpuTriangleVertex,
+    readonly v1: GpuTriangleVertex,
+    readonly v2: GpuTriangleVertex,
+  ) {}
+}
+
+type RdpOperation = RdpTriangle | GpuTriangleOp | TextureLoad | readonly number[];
 
 const texelBits = [4, 8, 16, 32];
 
@@ -240,11 +272,13 @@ export class Fast3dTasks {
 
   private readonly slots: number;
   private readonly matrixDepth: number;
+  private perspective3D = false;
 
   constructor(
     private readonly ram: Uint8Array,
     private readonly sink: RdpSink,
     private readonly microcode: GraphicsMicrocode = fast3dMicrocode,
+    private readonly gpuOptions?: Fast3dGpuOptions,
   ) {
     this.view = new DataView(ram.buffer, ram.byteOffset, ram.byteLength);
     this.slots = microcode.slots ?? (microcode.dialect === 'fast3d' ? 16 : 32);
@@ -331,6 +365,14 @@ export class Fast3dTasks {
     for (const operation of this.operations) {
       if (operation instanceof TextureLoad) {
         sink.load(operation.address, operation.bytes);
+      } else if (operation instanceof GpuTriangleOp) {
+        sink.gpuTriangle?.(
+          operation.tile,
+          operation.flags,
+          operation.v0,
+          operation.v1,
+          operation.v2,
+        );
       } else if ('opcode' in operation) {
         sink.triangle(operation);
       } else {
@@ -351,6 +393,7 @@ export class Fast3dTasks {
     identity(this.projection);
     this.stackDepth = 0;
     this.combinedDirty = true;
+    this.perspective3D = false;
     this.viewportScale.fill(0);
     this.viewportTranslate.fill(0);
     this.geometry = 0;
@@ -1035,6 +1078,19 @@ export class Fast3dTasks {
   private updateCombined(): void {
     if (this.combinedDirty) {
       multiply(this.modelview, this.projection, this.combined);
+      // Perspective projections have non-zero W-from-XYZ coefficients (column 3 rows 0..2),
+      // even after multiplying a LookAt matrix into G_MTX_PROJECTION (as SM64 does).
+      const p = this.projection;
+      this.perspective3D = Math.abs(p[3]!) + Math.abs(p[7]!) + Math.abs(p[11]!) > 1e-4;
+      if (this.gpuOptions?.widescreen && this.perspective3D) {
+        // Compress clip-space X by 3/4 so the full 16:9 FOV fits inside [-w, +w]
+        // for G_CULLDL and clipping; the GPU maps [-1, +1] across the 16:9 canvas.
+        const c = this.combined;
+        c[0] = c[0]! * 0.75;
+        c[4] = c[4]! * 0.75;
+        c[8] = c[8]! * 0.75;
+        c[12] = c[12]! * 0.75;
+      }
       this.combinedDirty = false;
     }
   }
@@ -1362,14 +1418,21 @@ export class Fast3dTasks {
   private project(source: Float64Array, count: number): void {
     const scale = this.viewportScale,
       translate = this.viewportTranslate,
-      out = this.screen;
+      out = this.screen,
+      gpu = this.sink.gpuTriangle !== undefined;
     for (let i = 0; i < count; i++) {
       const v = i * attributes,
         p = i * projected,
         w = Math.max(source[v + W]!, 1e-6),
         inverse = 1 / w;
-      out[p + PX] = Math.floor(translate[0]! + scale[0]! * source[v + X]! * inverse) / 4;
-      out[p + PY] = Math.floor(translate[1]! - scale[1]! * source[v + Y]! * inverse) / 4;
+      if (gpu) {
+        // Preserve full sub-pixel precision for HD GPU rasterization.
+        out[p + PX] = (translate[0]! + scale[0]! * source[v + X]! * inverse) / 4;
+        out[p + PY] = (translate[1]! - scale[1]! * source[v + Y]! * inverse) / 4;
+      } else {
+        out[p + PX] = Math.floor(translate[0]! + scale[0]! * source[v + X]! * inverse) / 4;
+        out[p + PY] = Math.floor(translate[1]! - scale[1]! * source[v + Y]! * inverse) / 4;
+      }
       out[p + PZ] = (translate[2]! + scale[2]! * source[v + Z]! * inverse) * 32;
       out[p + PR] = source[v + R]!;
       out[p + PG] = source[v + G]!;
@@ -1398,6 +1461,39 @@ export class Fast3dTasks {
     // negative area here.
     const geometry = this.geometry;
     if ((geometry & geometryCullBack && area > 0) || (geometry & geometryCullFront && area < 0)) {
+      return;
+    }
+    if (this.sink.gpuTriangle) {
+      const shade = (geometry & geometryShade) !== 0,
+        texture = this.textureOn,
+        depth = (geometry & geometryZBuffer) !== 0,
+        perspective = !this.microcode.noPerspective && (this.otherHigh & 0x80000) !== 0;
+      const flags =
+        (shade ? GPU_TRI_SHADE : 0) |
+        (texture ? GPU_TRI_TEXTURE : 0) |
+        (depth ? GPU_TRI_DEPTH : 0) |
+        (perspective ? GPU_TRI_PERSPECTIVE : 0) |
+        (this.perspective3D ? GPU_TRI_PROJECTION_3D : 0);
+      const vertex = (idx: number): GpuTriangleVertex => {
+        const o = idx * projected;
+        return {
+          px: p[o + PX]!,
+          py: p[o + PY]!,
+          pz: p[o + PZ]!,
+          invW: perspective ? 1 / p[o + PW]! : 1,
+          r: p[o + PR]!,
+          g: p[o + PG]!,
+          b: p[o + PB]!,
+          a: p[o + PA]!,
+          s: p[o + PS]!,
+          t: p[o + PT]!,
+        };
+      };
+      this.operations.push(
+        new GpuTriangleOp(this.textureTile, flags, vertex(i0), vertex(i1), vertex(i2)),
+      );
+      this.stats.triangles++;
+      this.work.drawn++;
       return;
     }
     // Sort by Y: top (H), middle (M), bottom (L).

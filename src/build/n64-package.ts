@@ -151,8 +151,12 @@ export const n64WebModules: readonly string[] = [
     'aspmain',
     'n-aspmain',
     'rdp-stream',
+    'gpu-stream',
+    'gpu-rdp-state',
   ].map((name) => 'systems/n64/' + name),
-  ...['app', 'worker', 'rdp-worker', 'protocol', 'desk'].map((name) => 'systems/n64/web/' + name),
+  ...['app', 'worker', 'rdp-worker', 'gpu-rdp', 'protocol', 'desk'].map(
+    (name) => 'systems/n64/web/' + name,
+  ),
   // ROM Desk (docs/DESK.md); its C64/NES-only adapter is not needed here.
   ...deskModules.filter((name) => name !== 'web/desk/mos6502.js').map((name) => name.slice(0, -3)),
 ];

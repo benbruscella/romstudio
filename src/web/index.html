@@ -38,6 +38,16 @@
               aria-label="Game screen"
               aria-describedby="keyboard-help"
             ></canvas>
+            <canvas
+              id="screen-gpu"
+              width="960"
+              height="720"
+              tabindex="0"
+              role="img"
+              aria-label="Game screen (HD GPU)"
+              aria-describedby="keyboard-help"
+              hidden
+            ></canvas>
           </div>
           <div id="outcome" class="outcome" hidden aria-live="polite">
             <strong id="result-title"></strong>
@@ -45,6 +55,38 @@
           </div>
           <div class="game-actions">
             <div id="title-actions" class="title-actions"></div>
+            <div id="gpu-controls" class="gpu-controls" hidden aria-label="HD GPU display options">
+              <button
+                id="gpu-toggle"
+                class="quiet"
+                aria-pressed="true"
+                title="Switch between WebGL2 HD GPU and Software RDP"
+              >
+                GPU
+              </button>
+              <button
+                id="gpu-aspect"
+                class="quiet"
+                aria-pressed="true"
+                title="Toggle True 16:9 Widescreen vs Original 4:3"
+              >
+                16:9
+              </button>
+              <button
+                id="gpu-scale"
+                class="quiet"
+                title="Cycle HD internal resolution (1× / 2× / 3× / 4×)"
+              >
+                3× HD
+              </button>
+              <button
+                id="gpu-filter"
+                class="quiet"
+                title="Cycle texture filter (N64 3-Point / Smooth / Crisp)"
+              >
+                N64 3-Pt
+              </button>
+            </div>
             <button
               id="display-filter"
               class="quiet"
