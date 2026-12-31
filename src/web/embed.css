@@ -84,10 +84,16 @@ body.embedded {
   display: none;
 }
 .embedded aside > #status {
-  display: inline-flex;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: center;
   margin-bottom: 12px;
-  padding: 5px 10px;
+  padding: 6px 10px;
   font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .embedded .transport button {
   padding: 9px 10px;

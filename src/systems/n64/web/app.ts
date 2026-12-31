@@ -862,11 +862,10 @@ async function start(): Promise<void> {
           `${message.gap.detail} (${message.gap.kind}, CPU $${message.gap.pc.toString(16).toUpperCase()})`,
         );
       } else if (running) {
-        const modeTag = isGpuActive()
-          ? ` · GPU ${gpuSettings.scale}× ${gpuSettings.widescreen ? '16:9' : '4:3'}`
-          : '';
         status.textContent = message.fps
-          ? `Playing · ${message.fps.toFixed(1)} fps${modeTag}`
+          ? isGpuActive()
+            ? `${message.fps.toFixed(1)} fps · GPU ${gpuSettings.scale}× ${gpuSettings.widescreen ? '16:9' : '4:3'}`
+            : `Playing · ${message.fps.toFixed(1)} fps`
           : 'Playing…';
       }
       canvas.dataset.inputPolls = String(message.polls);
